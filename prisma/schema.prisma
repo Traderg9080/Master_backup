@@ -1,0 +1,11 @@
+// TraderWorldAI Prisma schema entry point.
+// Keep generator and datasource here. Each model and enum lives in ./models/*.prisma.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}

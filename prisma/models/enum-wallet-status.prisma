@@ -1,0 +1,6 @@
+// Enum: WalletStatus
+
+enum WalletStatus {
+  ACTIVE
+  SUSPENDED
+}

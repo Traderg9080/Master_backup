@@ -1,0 +1,18 @@
+// Persistent in-app notifications for subscription reminders and admin messages.
+
+model UserNotification {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  message     String
+  type        String   @default("SYSTEM")
+  href        String?
+  senderLabel String?
+  dedupeKey   String?  @unique
+  readAt      DateTime?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@map("user_notifications")
+}

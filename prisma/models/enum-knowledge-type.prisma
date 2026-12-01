@@ -1,0 +1,11 @@
+// Enum: KnowledgeType
+
+enum KnowledgeType {
+  PDF
+  DOCX
+  TXT
+  MD
+  ARTICLE
+  FAQ
+  URL
+}

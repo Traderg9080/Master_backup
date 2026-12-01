@@ -1,0 +1,21 @@
+model UserCustomMarketInstrument {
+  id             String   @id @default(cuid())
+  userId         String
+  symbol         String
+  name           String
+  market         InstrumentMarket
+  baseCurrency   String   @default("")
+  quoteCurrency  String   @default("")
+  providerId     String?
+  lastPrice      Float?
+  priceUpdatedAt DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider       MarketDataProvider? @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  priceHistory   UserCustomMarketPriceHistory[]
+
+  @@unique([userId, symbol, market])
+  @@index([userId, createdAt])
+  @@map("user_custom_market_instruments")
+}

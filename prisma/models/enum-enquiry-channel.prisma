@@ -1,0 +1,10 @@
+// Enum: EnquiryChannel
+
+enum EnquiryChannel {
+  EMAIL
+  CHAT
+  PHONE
+  FORM
+  SOCIAL
+  OTHER
+}

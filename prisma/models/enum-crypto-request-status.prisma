@@ -1,0 +1,9 @@
+// Enum: CryptoRequestStatus
+
+enum CryptoRequestStatus {
+  PENDING
+  VERIFYING
+  VERIFIED
+  APPROVED
+  REJECTED
+}

@@ -1,0 +1,17 @@
+// Model: BrokerAccountType
+
+model BrokerAccountType {
+  id               String @id @default(cuid())
+  brokerId         String
+  name             String
+  minDeposit       String @default("")
+  spreadFrom       String @default("")
+  commissionPerLot String @default("")
+  leverage         String @default("")
+  notes            String @default("")
+  sortOrder        Int    @default(0)
+  broker           Broker @relation(fields: [brokerId], references: [id], onDelete: Cascade)
+
+  @@index([brokerId, sortOrder])
+  @@map("broker_account_types")
+}

@@ -1,0 +1,11 @@
+// Model: AiRuntimeSettings
+// One global runtime selector controlled by Admin > AI Tool Management.
+model AiRuntimeSettings {
+  id                    String   @id @default("default")
+  textGenerationEnabled Boolean  @default(false)
+  defaultModelId        String?
+  defaultPromptId       String?
+  updatedAt             DateTime @updatedAt
+
+  @@map("ai_runtime_settings")
+}

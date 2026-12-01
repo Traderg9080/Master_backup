@@ -1,0 +1,17 @@
+// Model: BrokerRegulation
+
+model BrokerRegulation {
+  id              String @id @default(cuid())
+  brokerId        String
+  authority       String
+  jurisdiction    String @default("")
+  licenseNumber   String @default("")
+  legalEntity     String @default("")
+  verificationUrl String @default("")
+  sortOrder       Int    @default(0)
+  broker          Broker @relation(fields: [brokerId], references: [id], onDelete: Cascade)
+
+  @@index([brokerId, sortOrder])
+  @@index([authority, licenseNumber])
+  @@map("broker_regulations")
+}

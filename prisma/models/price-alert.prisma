@@ -1,0 +1,20 @@
+// User-owned saved price targets. Price notifications are currently evaluated in the open workspace.
+model PriceAlert {
+  id             String               @id @default(cuid())
+  userId         String
+  instrumentId   String
+  symbol         String
+  name           String?
+  targetPrice    Float
+  targetCurrency String               @default("USD") @db.VarChar(3)
+  direction      PriceAlertDirection?
+  isActive       Boolean              @default(true)
+  triggeredAt    DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive, createdAt])
+  @@index([instrumentId])
+  @@map("user_price_alerts")
+}

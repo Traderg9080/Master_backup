@@ -1,0 +1,12 @@
+// Per-user saved market instruments. No provider credentials or API configuration are stored here.
+model UserMarketWatchlist {
+  userId       String
+  instrumentId String
+  createdAt    DateTime         @default(now())
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  instrument   MarketInstrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, instrumentId])
+  @@index([userId, createdAt])
+  @@map("user_market_watchlists")
+}

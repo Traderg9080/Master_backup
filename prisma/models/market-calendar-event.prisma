@@ -1,0 +1,27 @@
+// Economic calendar events fetched from ShowMyTrades and associated with an Admin calendar source.
+model MarketCalendarEvent {
+  id               String               @id @default(cuid())
+  externalId       String
+  calendarSourceId String
+  currency         String
+  impact           String
+  title            String
+  eventAt          DateTime
+  forecast         String               @default("")
+  previous         String               @default("")
+  actual           String               @default("")
+  status           String               @default("scheduled")
+  movedFrom        String               @default("")
+  period           String               @default("")
+  confidence       String               @default("")
+  fetchedAt        DateTime             @default(now())
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  calendarSource   MarketCalendarSource @relation(fields: [calendarSourceId], references: [id], onDelete: Cascade)
+
+  @@unique([calendarSourceId, externalId])
+  @@index([eventAt])
+  @@index([currency, eventAt])
+  @@index([impact, eventAt])
+  @@map("market_calendar_events")
+}

@@ -1,0 +1,31 @@
+// Model: SalesLead
+
+model SalesLead {
+  id             String          @id @default(cuid())
+  name           String
+  email          String          @default("")
+  phone          String          @default("")
+  company        String          @default("")
+  country        String          @default("India")
+  source         LeadSource      @default(MANUAL)
+  status         LeadStatus      @default(NEW)
+  interestedPlan String          @default("")
+  estimatedValue Float           @default(0)
+  currency       String          @default("INR")
+  owner          String          @default("Sales Team")
+  notes          String          @default("")
+  tags           String[]        @default([])
+  convertedAt    DateTime?
+  lostReason     String?
+  userId         String?
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  enquiries      SalesEnquiry[]
+  followUps      SalesFollowUp[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([status, createdAt])
+  @@index([email])
+  @@index([owner, status])
+  @@map("sales_leads")
+}

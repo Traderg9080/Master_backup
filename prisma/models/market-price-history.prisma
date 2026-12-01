@@ -1,0 +1,13 @@
+// Snapshots written by the existing Admin-configured provider sync.
+model MarketPriceHistory {
+  id           String           @id @default(cuid())
+  instrumentId String
+  price        Float
+  bid          Float?
+  ask          Float?
+  sampledAt    DateTime         @default(now())
+  instrument   MarketInstrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@index([instrumentId, sampledAt])
+  @@map("market_price_history")
+}

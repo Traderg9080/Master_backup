@@ -1,0 +1,15 @@
+// Model: AdminAuditLog
+
+model AdminAuditLog {
+  id        String   @id @default(cuid())
+  adminId   String?
+  action    String
+  module    String
+  recordKey String?
+  reason    String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([module, createdAt])
+  @@index([adminId, createdAt])
+}

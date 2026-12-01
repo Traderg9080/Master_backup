@@ -1,0 +1,13 @@
+// Model: AdminRecord
+
+model AdminRecord {
+  id        String   @id @default(cuid())
+  module    String
+  recordKey String
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([module, recordKey])
+  @@index([module, updatedAt])
+}

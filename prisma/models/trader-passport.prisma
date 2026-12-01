@@ -1,0 +1,27 @@
+// Model: TraderPassport
+
+model TraderPassport {
+  id               String             @id @default(cuid())
+  userId           String             @unique
+  name             String
+  email            String
+  status           PassportStatus     @default(INCOMPLETE)
+  experience       PassportExperience @default(BEGINNER)
+  markets          String[]           @default([])
+  style            TraderStyle        @default(DAY_TRADING)
+  riskProfile      RiskProfile        @default(MODERATE)
+  instruments      String[]           @default([])
+  capitalRange     String             @default("")
+  preferredSession String             @default("")
+  timeframe        String             @default("")
+  platform         String             @default("")
+  broker           String             @default("")
+  objectives       String             @default("") @db.Text
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@index([status, updatedAt])
+  @@index([email])
+  @@map("trader_passports")
+}

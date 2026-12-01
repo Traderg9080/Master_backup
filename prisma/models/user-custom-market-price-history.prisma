@@ -1,0 +1,10 @@
+model UserCustomMarketPriceHistory {
+  id           String @id @default(cuid())
+  instrumentId String
+  price        Float
+  sampledAt    DateTime @default(now())
+  instrument   UserCustomMarketInstrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@index([instrumentId, sampledAt])
+  @@map("user_custom_market_price_history")
+}

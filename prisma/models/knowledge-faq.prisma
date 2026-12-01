@@ -1,0 +1,17 @@
+// Model: KnowledgeFaq
+
+model KnowledgeFaq {
+  id              String           @id @default(cuid())
+  question        String           @db.Text
+  answer          String           @db.Text
+  category        String           @default("")
+  language        String           @default("English")
+  tags            String[]         @default([])
+  published       Boolean          @default(false)
+  knowledgeChunks KnowledgeChunk[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([published, category, language])
+  @@map("knowledge_faqs")
+}

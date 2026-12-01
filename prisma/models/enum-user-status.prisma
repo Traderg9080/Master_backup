@@ -1,0 +1,7 @@
+// Enum: UserStatus
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}

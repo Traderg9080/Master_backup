@@ -1,0 +1,22 @@
+import { Router } from "express";
+import rateLimit from "express-rate-limit";
+import { requireUser } from "../../../middleware/auth";
+import { getUserMarketOverviewController, getUserWatchlistController, addUserWatchlistController, removeUserWatchlistController, getInstrumentPriceHistoryController, searchUserMarketInstrumentsController, getUserCustomInstrumentsController, addUserCustomInstrumentController, removeUserCustomInstrumentController, getUserLiveTickerController, getLiveChartController, getPairBreakdownController, getFxRatesController } from "./user-market-data.controller";
+
+const router = Router();
+const writeLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+router.use(requireUser);
+router.get("/ticker", getUserLiveTickerController);
+router.get("/fx-rates", getFxRatesController);
+router.get("/overview", getUserMarketOverviewController);
+router.get("/instruments", searchUserMarketInstrumentsController);
+router.get("/watchlist", getUserWatchlistController);
+router.get("/custom-instruments", getUserCustomInstrumentsController);
+router.post("/custom-instruments", writeLimiter, addUserCustomInstrumentController);
+router.delete("/custom-instruments/:instrumentId", writeLimiter, removeUserCustomInstrumentController);
+router.get("/chart/:instrumentId", getLiveChartController);
+router.get("/breakdown/:instrumentId", getPairBreakdownController);
+router.get("/history/:instrumentId", getInstrumentPriceHistoryController);
+router.post("/watchlist", writeLimiter, addUserWatchlistController);
+router.delete("/watchlist/:instrumentId", writeLimiter, removeUserWatchlistController);
+export default router;

@@ -1,0 +1,7 @@
+// Enum: EnquiryPriority
+
+enum EnquiryPriority {
+  LOW
+  MEDIUM
+  HIGH
+}

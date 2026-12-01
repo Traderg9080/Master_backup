@@ -1,0 +1,8 @@
+// Enum: SubscriptionRequestStatus
+
+enum SubscriptionRequestStatus {
+  PENDING
+  VERIFIED
+  APPROVED
+  REJECTED
+}

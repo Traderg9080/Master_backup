@@ -1,0 +1,32 @@
+// Model: CryptoPaymentRequest
+
+model CryptoPaymentRequest {
+  id                  String              @id @default(cuid())
+  userId              String
+  planId              String
+  walletId            String
+  txid                String              @default("")
+  asset               String              @default("")
+  network             String              @default("")
+  reportedAmount      Float               @default(0)
+  receivedAmount      Float?
+  confirmations       Int?
+  status              CryptoRequestStatus @default(PENDING)
+  proofUrl            String?
+  proofName           String?
+  reviewNotes         String              @default("")
+  submittedAt         DateTime            @default(now())
+  verifiedAt          DateTime?
+  approvedAt          DateTime?
+  expiresAt           DateTime?
+  verificationMessage String?
+  user                User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan                SubscriptionPlan    @relation(fields: [planId], references: [id], onDelete: Restrict)
+  wallet              CryptoWallet        @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([status, submittedAt])
+  @@index([userId, submittedAt])
+  @@index([walletId])
+  @@index([txid])
+  @@map("crypto_payment_requests")
+}

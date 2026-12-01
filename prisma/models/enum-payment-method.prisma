@@ -1,0 +1,8 @@
+// Enum: PaymentMethod
+
+enum PaymentMethod {
+  CRYPTO
+  BANK
+  UPI
+  OTHER
+}

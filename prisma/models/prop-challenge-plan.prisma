@@ -1,0 +1,27 @@
+// Model: PropChallengePlan
+
+model PropChallengePlan {
+  id                 String   @id @default(cuid())
+  propFirmId         String
+  name               String
+  steps              String   @default("")
+  accountSize        String   @default("")
+  entryFee           String   @default("")
+  currency           String   @default("USD")
+  profitTargetPhase1 String   @default("")
+  profitTargetPhase2 String   @default("")
+  maxDailyDrawdown   String   @default("")
+  maxTotalDrawdown   String   @default("")
+  drawdownType       String   @default("Not specified")
+  minimumTradingDays String   @default("")
+  maximumTradingDays String   @default("")
+  leverage           String   @default("")
+  profitSplit        String   @default("")
+  refundableFee      Boolean  @default(false)
+  notes              String   @default("")
+  sortOrder          Int      @default(0)
+  propFirm           PropFirm @relation(fields: [propFirmId], references: [id], onDelete: Cascade)
+
+  @@index([propFirmId, sortOrder])
+  @@map("prop_challenge_plans")
+}

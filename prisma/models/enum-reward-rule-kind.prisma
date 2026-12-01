@@ -1,0 +1,8 @@
+// Enum: RewardRuleKind
+
+enum RewardRuleKind {
+  DAILY_LOGIN
+  SIGNUP
+  REFERRAL
+  PROMOTION
+}

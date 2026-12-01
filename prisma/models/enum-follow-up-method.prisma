@@ -1,0 +1,9 @@
+// Enum: FollowUpMethod
+
+enum FollowUpMethod {
+  CALL
+  EMAIL
+  WHATSAPP
+  MEETING
+  OTHER
+}

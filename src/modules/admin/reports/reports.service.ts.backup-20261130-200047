@@ -1,0 +1,180 @@
+import { prisma } from "../../../lib/prisma";
+
+type Period = { from: Date; to: Date };
+const round2 = (value: number) => Number(value.toFixed(2));
+const monthKey = (date: Date) => `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-01`;
+const monthDate = (key: string) => new Date(`${key}T00:00:00.000Z`);
+const addMonth = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+const inPeriod = (date: Date, period: Period) => date >= period.from && date <= period.to;
+const monthKeys = (from: Date, to: Date) => {
+  const result: string[] = [];
+  let cursor = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1));
+  const last = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), 1));
+  while (cursor <= last) {
+    result.push(monthKey(cursor));
+    cursor = addMonth(cursor);
+  }
+  return result;
+};
+
+export async function getReports(period: Period) {
+  const { from, to } = period;
+  const keys = monthKeys(from, to);
+  const endExclusive = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate() + 1));
+
+  const [users, manualRequests, cryptoRequests, subscriptions, aiLogs, creditTransactions, plans] = await Promise.all([
+    prisma.user.findMany({
+      where: { createdAt: { lt: endExclusive } },
+      select: { createdAt: true, lastActiveAt: true, status: true }
+    }),
+    prisma.manualSubscriptionRequest.findMany({
+      where: { status: "APPROVED", approvedAt: { gte: from, lte: to } },
+      select: { id: true, planId: true, amount: true, currency: true, approvedAt: true, plan: { select: { name: true } } }
+    }),
+    prisma.cryptoPaymentRequest.findMany({
+      where: { status: "APPROVED", approvedAt: { gte: from, lte: to } },
+      select: { id: true, planId: true, approvedAt: true, plan: { select: { price: true, currency: true } } }
+    }),
+    prisma.userSubscription.findMany({
+      where: { createdAt: { gte: from, lte: to } },
+      select: { id: true, planId: true, planName: true, status: true, createdAt: true, expiresAt: true }
+    }),
+    prisma.aiUsageLog.findMany({
+      where: { createdAt: { gte: from, lte: to } },
+      select: { providerId: true, requestCount: true, inputTokens: true, outputTokens: true, estimatedCostUsd: true, createdAt: true, provider: { select: { name: true } } }
+    }),
+    prisma.creditTransaction.findMany({
+      where: { createdAt: { gte: from, lte: to } },
+      select: { type: true, amount: true, createdAt: true }
+    }),
+    prisma.subscriptionPlan.findMany({ select: { id: true, name: true } })
+  ]);
+
+  // Monetary reporting is kept in INR to avoid adding unlike currencies.
+  // Crypto receivedAmount is a coin quantity, so approved crypto revenue uses the plan's fiat price.
+  const approvedInr = manualRequests.filter((request) => request.currency.toUpperCase() === "INR");
+  const approvedCryptoInr = cryptoRequests.filter((request) => request.plan.currency.toUpperCase() === "INR");
+  const revenueByMonth = new Map(keys.map((key) => [key, { grossRevenue: 0, refunds: 0, netRevenue: 0, newPaidSubscriptions: 0 }]));
+  for (const request of approvedInr) {
+    if (!request.approvedAt) continue;
+    const bucket = revenueByMonth.get(monthKey(request.approvedAt));
+    if (!bucket) continue;
+    bucket.grossRevenue += request.amount;
+    bucket.netRevenue += request.amount;
+    bucket.newPaidSubscriptions += 1;
+  }
+  for (const request of approvedCryptoInr) {
+    if (!request.approvedAt) continue;
+    const bucket = revenueByMonth.get(monthKey(request.approvedAt));
+    if (!bucket) continue;
+    bucket.grossRevenue += request.plan.price;
+    bucket.netRevenue += request.plan.price;
+    bucket.newPaidSubscriptions += 1;
+  }
+
+  const userPoints = keys.map((key) => {
+    const monthStart = monthDate(key);
+    const monthEnd = new Date(Math.min(addMonth(monthStart).getTime() - 1, to.getTime()));
+    const newUsers = users.filter((user) => inPeriod(user.createdAt, { from: monthStart, to: monthEnd }) && inPeriod(user.createdAt, period)).length;
+    const activeFrom = monthStart > from ? monthStart : from;
+    const activeUsers = users.filter((user) => user.lastActiveAt && inPeriod(user.lastActiveAt, { from: activeFrom, to: monthEnd })).length;
+    const totalUsers = users.filter((user) => user.createdAt <= monthEnd).length;
+    return { date: key, newUsers, activeUsers, totalUsers };
+  });
+
+  const aiByMonth = new Map(keys.map((key) => [key, { requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }]));
+  const providerMap = new Map<string, { providerId: string; providerName: string; requests: number; tokens: number; costUsd: number }>();
+  for (const log of aiLogs) {
+    const bucket = aiByMonth.get(monthKey(log.createdAt));
+    if (bucket) {
+      bucket.requests += log.requestCount;
+      bucket.inputTokens += log.inputTokens;
+      bucket.outputTokens += log.outputTokens;
+      bucket.costUsd += log.estimatedCostUsd;
+    }
+    const providerId = log.providerId ?? "unknown";
+    const provider = providerMap.get(providerId) ?? {
+      providerId, providerName: log.provider?.name ?? "Unknown provider", requests: 0, tokens: 0, costUsd: 0
+    };
+    provider.requests += log.requestCount;
+    provider.tokens += log.inputTokens + log.outputTokens;
+    provider.costUsd += log.estimatedCostUsd;
+    providerMap.set(providerId, provider);
+  }
+
+  const creditByMonth = new Map(keys.map((key) => [key, { allocated: 0, consumed: 0, refunded: 0, bonus: 0 }]));
+  for (const transaction of creditTransactions) {
+    const bucket = creditByMonth.get(monthKey(transaction.createdAt));
+    if (!bucket) continue;
+    const amount = Math.abs(transaction.amount);
+    if (transaction.type === "ALLOCATION") bucket.allocated += amount;
+    if (transaction.type === "DEDUCTION" || transaction.type === "AI_USAGE") bucket.consumed += amount;
+    if (transaction.type === "REFUND") bucket.refunded += amount;
+    if (transaction.type === "BONUS" || transaction.type === "DAILY_REWARD") bucket.bonus += amount;
+  }
+
+  type PlanBreakdownRow = { planId: string; planName: string; activeSubscriptions: number; newSubscriptions: number; revenue: number; churned: number };
+  const planMap = new Map<string, PlanBreakdownRow>(plans.map((plan) => [plan.id, {
+    planId: plan.id, planName: plan.name, activeSubscriptions: 0, newSubscriptions: 0, revenue: 0, churned: 0
+  }]));
+  const now = new Date();
+  const allSubscriptions = await prisma.userSubscription.findMany({
+    select: { planId: true, status: true, expiresAt: true, createdAt: true, updatedAt: true }
+  });
+  for (const subscription of allSubscriptions) {
+    const plan = planMap.get(subscription.planId);
+    if (!plan) continue;
+    if (subscription.status === "ACTIVE" && subscription.expiresAt > now) plan.activeSubscriptions += 1;
+    if ((subscription.status === "CANCELLED" || subscription.status === "EXPIRED") && inPeriod(subscription.updatedAt, period)) plan.churned += 1;
+  }
+  for (const subscription of subscriptions) {
+    const plan = planMap.get(subscription.planId);
+    if (plan) plan.newSubscriptions += 1;
+  }
+  for (const request of approvedInr) {
+    const plan = planMap.get(request.planId);
+    if (plan) plan.revenue += request.amount;
+  }
+  for (const request of approvedCryptoInr) {
+    const plan = planMap.get(request.planId);
+    if (plan) plan.revenue += request.plan.price;
+  }
+
+  const revenue = keys.map((date) => ({ date, ...revenueByMonth.get(date)! }));
+  const ai = keys.map((date) => ({ date, ...aiByMonth.get(date)! }));
+  const credits = keys.map((date) => ({ date, ...creditByMonth.get(date)! }));
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+  const latestUsers = userPoints[userPoints.length - 1];
+  const totalGross = sum(revenue.map((point) => point.grossRevenue));
+  const totalRefunds = sum(revenue.map((point) => point.refunds));
+  const totalAiCost = sum(ai.map((point) => point.costUsd));
+  const totalCreditsConsumed = sum(credits.map((point) => point.consumed));
+  const totalCreditsAllocated = sum(credits.map((point) => point.allocated + point.bonus));
+
+  return {
+    currency: "INR" as const,
+    timezone: "Asia/Kolkata",
+    from: from.toISOString().slice(0, 10),
+    to: to.toISOString().slice(0, 10),
+    generatedAt: new Date().toISOString(),
+    kpis: {
+      grossRevenue: round2(totalGross),
+      netRevenue: round2(totalGross - totalRefunds),
+      refunds: round2(totalRefunds),
+      newUsers: sum(userPoints.map((point) => point.newUsers)),
+      totalUsers: latestUsers?.totalUsers ?? users.length,
+      activeUsers: latestUsers?.activeUsers ?? 0,
+      paidSubscriptions: sum(revenue.map((point) => point.newPaidSubscriptions)),
+      aiRequests: sum(ai.map((point) => point.requests)),
+      aiCostUsd: round2(totalAiCost),
+      creditsConsumed: totalCreditsConsumed,
+      creditsAllocated: totalCreditsAllocated
+    },
+    revenue,
+    users: userPoints,
+    ai,
+    credits,
+    plans: [...planMap.values()],
+    providers: [...providerMap.values()].map((provider) => ({ ...provider, costUsd: round2(provider.costUsd) }))
+  };
+}

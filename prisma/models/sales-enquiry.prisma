@@ -1,0 +1,20 @@
+// Model: SalesEnquiry
+
+model SalesEnquiry {
+  id         String          @id @default(cuid())
+  leadId     String
+  subject    String
+  message    String          @db.Text
+  channel    EnquiryChannel  @default(FORM)
+  priority   EnquiryPriority @default(MEDIUM)
+  status     EnquiryStatus   @default(OPEN)
+  receivedAt DateTime        @default(now())
+  response   String          @default("") @db.Text
+  lead       SalesLead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@index([status, priority, receivedAt])
+  @@index([leadId, receivedAt])
+  @@map("sales_enquiries")
+}

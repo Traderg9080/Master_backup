@@ -1,0 +1,28 @@
+// Model: ManualSubscriptionRequest
+
+model ManualSubscriptionRequest {
+  id            String                    @id @default(cuid())
+  userId        String
+  planId        String
+  status        SubscriptionRequestStatus @default(PENDING)
+  txid          String                    @default("")
+  paymentMethod PaymentMethod             @default(OTHER)
+  amount        Float                     @default(0)
+  currency      String                    @default("INR")
+  proofUrl      String?
+  proofName     String?
+  notes         String                    @default("")
+  requestedDays Int                       @default(30)
+  submittedAt   DateTime                  @default(now())
+  verifiedAt    DateTime?
+  verifiedBy    String?
+  approvedAt    DateTime?
+  expiresAt     DateTime?
+  user          User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan          SubscriptionPlan          @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  @@index([status, submittedAt])
+  @@index([userId, submittedAt])
+  @@index([planId])
+  @@map("manual_subscription_requests")
+}

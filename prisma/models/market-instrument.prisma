@@ -1,0 +1,28 @@
+// Model: MarketInstrument
+
+model MarketInstrument {
+  id             String                @id @default(cuid())
+  symbol         String
+  name           String
+  market         InstrumentMarket
+  baseCurrency   String                @default("")
+  quoteCurrency  String                @default("")
+  providerId     String?
+  enabled        Boolean               @default(false)
+  priceDecimals  Int                   @default(5)
+  refreshSeconds Int                   @default(30)
+  bid            Float?
+  ask            Float?
+  lastPrice      Float?
+  priceUpdatedAt DateTime?
+  provider       MarketDataProvider?   @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  userWatchlists UserMarketWatchlist[]
+  priceHistory   MarketPriceHistory[]
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@unique([symbol, market])
+  @@index([enabled, market])
+  @@index([providerId])
+  @@map("market_instruments")
+}

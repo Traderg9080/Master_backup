@@ -1,0 +1,22 @@
+// Model: CryptoWallet
+
+model CryptoWallet {
+  id               String                 @id @default(cuid())
+  name             String
+  asset            String
+  network          String
+  address          String
+  memo             String                 @default("")
+  instructions     String                 @default("")
+  enabled          Boolean                @default(false)
+  minConfirmations Int                    @default(0)
+  minPaymentAmount Float                  @default(0)
+  sortOrder        Int                    @default(0)
+  requests         CryptoPaymentRequest[]
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  @@index([enabled, sortOrder])
+  @@index([asset, network])
+  @@map("crypto_wallets")
+}

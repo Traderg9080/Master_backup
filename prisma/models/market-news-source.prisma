@@ -1,0 +1,21 @@
+// Model: MarketNewsSource
+
+model MarketNewsSource {
+  id             String              @id @default(cuid())
+  name           String
+  providerId     String?
+  category       String              @default("Markets")
+  language       String              @default("en")
+  region         String              @default("Global")
+  feedUrl        String              @default("")
+  enabled        Boolean             @default(false)
+  refreshMinutes Int                 @default(15)
+  lastFetchedAt  DateTime?
+  provider       MarketDataProvider? @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  articles       MarketNewsArticle[]
+
+  @@index([enabled, category])
+  @@map("market_news_sources")
+}

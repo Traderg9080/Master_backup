@@ -1,0 +1,9 @@
+// Enum: KnowledgeStatus
+
+enum KnowledgeStatus {
+  DRAFT
+  PROCESSING
+  READY
+  FAILED
+  ARCHIVED
+}

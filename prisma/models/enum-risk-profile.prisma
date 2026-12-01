@@ -1,0 +1,7 @@
+// Enum: RiskProfile
+
+enum RiskProfile {
+  CONSERVATIVE
+  MODERATE
+  AGGRESSIVE
+}

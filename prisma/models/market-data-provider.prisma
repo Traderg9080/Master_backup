@@ -1,0 +1,26 @@
+// Model: MarketDataProvider
+
+model MarketDataProvider {
+  id                 String                 @id @default(cuid())
+  name               String
+  category           MarketProviderCategory
+  vendor             String                 @default("Custom")
+  baseUrl            String                 @default("")
+  enabled            Boolean                @default(false)
+  apiKeyCiphertext   String?
+  rateLimitPerMinute Int                    @default(60)
+  refreshSeconds     Int                    @default(60)
+  priority           Int                    @default(1)
+  lastSyncAt         DateTime?
+  lastError          String?
+  instruments        MarketInstrument[]
+  userCustomInstruments UserCustomMarketInstrument[]
+  newsSources        MarketNewsSource[]
+  calendarSources    MarketCalendarSource[]
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  newsArticles       MarketNewsArticle[]
+
+  @@index([enabled, category, priority])
+  @@map("market_data_providers")
+}

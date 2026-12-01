@@ -1,0 +1,14 @@
+// Model: AiLimits
+
+model AiLimits {
+  id                    String   @id @default("default")
+  requestsPerMinute     Int      @default(60)
+  requestsPerUserDay    Int      @default(100)
+  tokensPerUserDay      Int      @default(100000)
+  tokensPerUserMonth    Int      @default(1000000)
+  monthlyBudgetUsd      Float    @default(0)
+  maxConcurrentRequests Int      @default(10)
+  updatedAt             DateTime @updatedAt
+
+  @@map("ai_limits")
+}

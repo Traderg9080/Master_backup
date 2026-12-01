@@ -1,0 +1,20 @@
+// Model: CreditTransaction
+
+model CreditTransaction {
+  id             String                @id @default(cuid())
+  userId         String
+  type           CreditTransactionType
+  amount         Int
+  balanceAfter   Int
+  reason         String                @default("")
+  referenceId    String?
+  idempotencyKey String?               @unique
+  adminId        String?
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  createdAt      DateTime              @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+  @@index([referenceId])
+  @@map("credit_transactions")
+}

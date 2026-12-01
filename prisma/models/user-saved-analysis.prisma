@@ -1,0 +1,16 @@
+// User-owned saved research and analysis records.
+model UserSavedAnalysis {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String   @db.VarChar(160)
+  symbol    String?  @db.VarChar(40)
+  market    String?  @db.VarChar(40)
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("user_saved_analyses")
+}

@@ -1,0 +1,9 @@
+// Enum: TraderStyle
+
+enum TraderStyle {
+  SCALPING
+  DAY_TRADING
+  SWING_TRADING
+  POSITION_TRADING
+  INVESTING
+}

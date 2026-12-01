@@ -1,0 +1,19 @@
+// Model: PassportField
+
+model PassportField {
+  id          String   @id @default(cuid())
+  label       String
+  key         String   @unique
+  type        String
+  required    Boolean  @default(false)
+  placeholder String   @default("")
+  options     String[] @default([])
+  order       Int      @default(0)
+  active      Boolean  @default(true)
+  imageUrl    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([active, order])
+  @@map("passport_fields")
+}

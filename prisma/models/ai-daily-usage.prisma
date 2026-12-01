@@ -1,0 +1,13 @@
+// Model: AiDailyUsage
+// One atomic counter per user and UTC calendar day.
+model AiDailyUsage {
+  id        String   @id @default(cuid())
+  userId    String
+  usageDate DateTime @db.Date
+  analyses  Int      @default(0)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, usageDate])
+  @@index([usageDate])
+  @@map("ai_daily_usage")
+}

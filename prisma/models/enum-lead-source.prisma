@@ -1,0 +1,11 @@
+// Enum: LeadSource
+
+enum LeadSource {
+  WEBSITE
+  REFERRAL
+  SOCIAL
+  CAMPAIGN
+  SUPPORT
+  MANUAL
+  OTHER
+}

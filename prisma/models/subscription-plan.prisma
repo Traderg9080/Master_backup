@@ -1,0 +1,43 @@
+// Model: SubscriptionPlan
+
+model SubscriptionPlan {
+  id             String                      @id @default(cuid())
+  name           String
+  tier           PlanTier                    @default(CUSTOM)
+  description    String                      @default("")
+  price          Float                       @default(0)
+  currency       String                      @default("INR")
+  durationDays   Int                         @default(30)
+  trialDays      Int                         @default(0)
+  credits        Int                         @default(0)
+  modules          String[]                    @default([])
+  features         String[]                    @default([])
+  // The configured default Free plan is selected for accounts without a paid subscription.
+  isDefaultFree    Boolean                     @default(false)
+  // null means unlimited for a paid plan; Free plan is configured to 2 analyses/day.
+  aiAnalysesPerDay Int?
+  // Optional per-plan AI caps; null inherits the global AI Tool Management limit.
+  aiTokensPerDay   Int?
+  aiTokensPerMonth Int?
+  aiMonthlyBudgetUsd Float?
+  enabled        Boolean                     @default(false)
+  featured       Boolean                     @default(false)
+  compareAtPrice Float?
+  badgeText      String?
+  badgeColor     String?
+  accentColor    String?
+  ctaLabel       String?
+  customCategory String?
+  highlightText  String?
+  maxSubscribers Int?
+  sortOrder      Int                         @default(0)
+  fields         SubscriptionPlanField[]
+  requests       ManualSubscriptionRequest[]
+  subscriptions  UserSubscription[]
+  cryptoRequests CryptoPaymentRequest[]
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  @@index([tier, enabled, sortOrder])
+  @@map("subscription_plans")
+}

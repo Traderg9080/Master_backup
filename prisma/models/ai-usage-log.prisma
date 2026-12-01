@@ -1,0 +1,24 @@
+// Model: AiUsageLog
+
+model AiUsageLog {
+  id               String      @id @default(cuid())
+  userId           String?
+  providerId       String?
+  modelId          String?
+  requestCount     Int         @default(1)
+  inputTokens      Int         @default(0)
+  outputTokens     Int         @default(0)
+  estimatedCostUsd Float       @default(0)
+  latencyMs        Int?
+  succeeded        Boolean     @default(true)
+  errorCode        String?
+  createdAt        DateTime    @default(now())
+  user             User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  provider         AiProvider? @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  model            AiModel?    @relation(fields: [modelId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([providerId, createdAt])
+  @@map("ai_usage_logs")
+}

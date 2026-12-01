@@ -1,0 +1,10 @@
+// Enum: CreditTransactionType
+
+enum CreditTransactionType {
+  ALLOCATION
+  DEDUCTION
+  BONUS
+  DAILY_REWARD
+  REFUND
+  AI_USAGE
+}

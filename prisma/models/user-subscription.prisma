@@ -1,0 +1,20 @@
+// Model: UserSubscription
+
+model UserSubscription {
+  id        String                 @id @default(cuid())
+  userId    String
+  planId    String
+  planName  String
+  startAt   DateTime
+  expiresAt DateTime
+  status    UserSubscriptionStatus @default(ACTIVE)
+  source    SubscriptionSource     @default(MANUAL)
+  user      User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan      SubscriptionPlan       @relation(fields: [planId], references: [id], onDelete: Restrict)
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+
+  @@index([userId, status, expiresAt])
+  @@index([planId, status])
+  @@map("user_subscriptions")
+}

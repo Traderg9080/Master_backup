@@ -1,0 +1,8 @@
+// Enum: MarketProviderCategory
+
+enum MarketProviderCategory {
+  PRICES
+  NEWS
+  CALENDAR
+  MULTI
+}

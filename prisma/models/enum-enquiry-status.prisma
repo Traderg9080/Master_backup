@@ -1,0 +1,7 @@
+// Enum: EnquiryStatus
+
+enum EnquiryStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}

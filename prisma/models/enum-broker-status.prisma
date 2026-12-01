@@ -1,0 +1,7 @@
+// Enum: BrokerStatus
+
+enum BrokerStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}

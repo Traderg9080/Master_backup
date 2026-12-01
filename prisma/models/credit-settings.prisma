@@ -1,0 +1,14 @@
+// Model: CreditSettings
+
+model CreditSettings {
+  id                      String   @id @default("default")
+  dailyClaimEnabled       Boolean  @default(false)
+  aiRequestCreditCost     Int      @default(0)
+  dailyRewardCredits      Int      @default(0)
+  dailyClaimCooldownHours Int      @default(24)
+  maxWalletBalance        Int      @default(100000)
+  allowNegativeBalances   Boolean  @default(false)
+  updatedAt               DateTime @updatedAt
+
+  @@map("credit_settings")
+}

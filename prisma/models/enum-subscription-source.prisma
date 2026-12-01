@@ -1,0 +1,6 @@
+// Enum: SubscriptionSource
+
+enum SubscriptionSource {
+  MANUAL
+  AUTOMATIC
+}

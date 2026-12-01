@@ -1,0 +1,10 @@
+// Enum: PlanTier
+
+enum PlanTier {
+  STARTER
+  TRADER_PRO
+  ELITE
+  ULTIMATE
+  MODULE
+  CUSTOM
+}

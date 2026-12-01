@@ -1,0 +1,30 @@
+// Marketaux articles fetched by Admin Market Data news synchronization.
+// Articles are stored per news source so the same story can be classified under Forex and Crypto separately.
+model MarketNewsArticle {
+  id             String             @id @default(cuid())
+  externalId     String
+  providerId     String
+  newsSourceId   String
+  category       String
+  title          String
+  description    String             @default("")
+  snippet        String             @default("")
+  url            String
+  imageUrl       String             @default("")
+  language       String             @default("en")
+  publishedAt    DateTime?
+  sourceDomain   String             @default("")
+  sentimentScore Float?
+  entities       Json?
+  fetchedAt      DateTime           @default(now())
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  provider       MarketDataProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  newsSource     MarketNewsSource   @relation(fields: [newsSourceId], references: [id], onDelete: Cascade)
+
+  @@unique([newsSourceId, externalId])
+  @@index([category, publishedAt])
+  @@index([newsSourceId, publishedAt])
+  @@index([providerId])
+  @@map("market_news_articles")
+}

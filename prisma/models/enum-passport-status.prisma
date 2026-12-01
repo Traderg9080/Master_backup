@@ -1,0 +1,6 @@
+// Enum: PassportStatus
+
+enum PassportStatus {
+  COMPLETE
+  INCOMPLETE
+}

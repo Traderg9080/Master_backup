@@ -1,0 +1,8 @@
+// Enum: PassportExperience
+
+enum PassportExperience {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  PROFESSIONAL
+}

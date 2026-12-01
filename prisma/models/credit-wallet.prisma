@@ -1,0 +1,16 @@
+// Model: CreditWallet
+
+model CreditWallet {
+  id             String       @id @default(cuid())
+  userId         String       @unique
+  balance        Int          @default(0)
+  lifetimeEarned Int          @default(0)
+  lifetimeSpent  Int          @default(0)
+  status         WalletStatus @default(ACTIVE)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  updatedAt      DateTime     @updatedAt
+  createdAt      DateTime     @default(now())
+
+  @@index([status, balance])
+  @@map("credit_wallets")
+}

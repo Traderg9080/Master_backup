@@ -1,0 +1,44 @@
+// Model: Broker
+
+model Broker {
+  id                        String              @id @default(cuid())
+  name                      String
+  status                    BrokerStatus        @default(DRAFT)
+  isActive                  Boolean             @default(false)
+  website                   String              @default("")
+  referralUrl               String              @default("")
+  logoUrl                   String              @default("")
+  headquarters              String              @default("")
+  foundedYear               String              @default("")
+  description               String              @default("")
+  bestFor                   String[]            @default([])
+  markets                   String[]            @default([])
+  platforms                 String[]            @default([])
+  supportedCountries        String[]            @default([])
+  restrictedCountries       String[]            @default([])
+  baseCurrencies            String[]            @default([])
+  depositMethods            String[]            @default([])
+  withdrawalMethods         String[]            @default([])
+  depositFee                String              @default("")
+  withdrawalFee             String              @default("")
+  inactivityFee             String              @default("")
+  swapFee                   String              @default("")
+  executionModel            String              @default("")
+  negativeBalanceProtection Boolean             @default(false)
+  segregatedFunds           Boolean             @default(false)
+  demoAccount               Boolean             @default(false)
+  islamicAccount            Boolean             @default(false)
+  copyTrading               Boolean             @default(false)
+  supportChannels           String[]            @default([])
+  supportHours              String              @default("")
+  kycRequirements           String              @default("")
+  disclosures               String              @default("")
+  accountTypes              BrokerAccountType[]
+  regulations               BrokerRegulation[]
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  @@index([status, isActive])
+  @@index([name])
+  @@map("brokers")
+}

@@ -1,0 +1,4 @@
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+}

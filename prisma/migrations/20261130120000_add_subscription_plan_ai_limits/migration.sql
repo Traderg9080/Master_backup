@@ -1,0 +1,4 @@
+ALTER TABLE "subscription_plans"
+  ADD COLUMN IF NOT EXISTS "aiTokensPerDay" INTEGER,
+  ADD COLUMN IF NOT EXISTS "aiTokensPerMonth" INTEGER,
+  ADD COLUMN IF NOT EXISTS "aiMonthlyBudgetUsd" DOUBLE PRECISION;

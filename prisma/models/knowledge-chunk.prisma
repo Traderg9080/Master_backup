@@ -1,0 +1,20 @@
+// Knowledge source chunks stored for downstream AI retrieval/indexing.
+
+model KnowledgeChunk {
+  id              String   @id @default(cuid())
+  knowledgeItemId String?
+  faqId           String?
+  chunkIndex      Int
+  content         String   @db.Text
+  tokenCount      Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  knowledgeItem KnowledgeItem? @relation(fields: [knowledgeItemId], references: [id], onDelete: Cascade)
+  faq           KnowledgeFaq?  @relation(fields: [faqId], references: [id], onDelete: Cascade)
+
+  @@unique([knowledgeItemId, chunkIndex])
+  @@unique([faqId, chunkIndex])
+  @@index([knowledgeItemId])
+  @@index([faqId])
+  @@map("knowledge_chunks")
+}

@@ -1,0 +1,10 @@
+// Enum: InstrumentMarket
+
+enum InstrumentMarket {
+  FOREX
+  CRYPTO
+  STOCKS
+  INDICES
+  COMMODITIES
+  FUTURES
+}

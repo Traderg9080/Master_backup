@@ -1,0 +1,16 @@
+// Model: SubscriptionPlanField
+
+model SubscriptionPlanField {
+  id         String           @id @default(cuid())
+  planId     String
+  label      String
+  type       String
+  value      String           @default("")
+  options    String[]         @default([])
+  showOnCard Boolean          @default(false)
+  sortOrder  Int              @default(0)
+  plan       SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([planId, sortOrder])
+  @@map("subscription_plan_fields")
+}

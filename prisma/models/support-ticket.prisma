@@ -1,0 +1,66 @@
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_FOR_USER
+  RESOLVED
+  CLOSED
+}
+
+enum SupportTicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum SupportTicketCategory {
+  ACCOUNT
+  BILLING
+  SUBSCRIPTION
+  TRADING
+  TECHNICAL
+  OTHER
+}
+
+enum SupportMessageSenderType {
+  USER
+  ADMIN
+}
+
+model SupportTicket {
+  id              String                @id @default(cuid())
+  ticketNumber    String                @unique @db.VarChar(32)
+  userId          String
+  subject         String                @db.VarChar(180)
+  category        SupportTicketCategory @default(OTHER)
+  status          SupportTicketStatus   @default(OPEN)
+  priority        SupportTicketPriority @default(MEDIUM)
+  assignedAdminId String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  closedAt        DateTime?
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages SupportMessage[]
+
+  @@index([userId, updatedAt])
+  @@index([status, priority, updatedAt])
+  @@index([assignedAdminId, status])
+  @@map("support_tickets")
+}
+
+model SupportMessage {
+  id         String                   @id @default(cuid())
+  ticketId   String
+  senderType SupportMessageSenderType
+  senderId   String
+  senderName String?                  @db.VarChar(120)
+  body       String                   @db.Text
+  attachments Json?
+  createdAt  DateTime                 @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("support_messages")
+}

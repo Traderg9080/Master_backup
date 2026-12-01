@@ -1,0 +1,20 @@
+// Model: MarketCalendarSource
+
+model MarketCalendarSource {
+  id             String                @id @default(cuid())
+  name           String
+  providerId     String?
+  countries      String[]              @default([])
+  impactLevels   String[]              @default([])
+  timezone       String                @default("UTC")
+  enabled        Boolean               @default(false)
+  refreshMinutes Int                   @default(15)
+  lastFetchedAt  DateTime?
+  provider       MarketDataProvider?   @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  events         MarketCalendarEvent[]
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@index([enabled])
+  @@map("market_calendar_sources")
+}

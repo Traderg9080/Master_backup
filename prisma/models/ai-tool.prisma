@@ -1,0 +1,17 @@
+// Model: AiTool
+
+model AiTool {
+  id                 String   @id @default(cuid())
+  name               String
+  description        String   @default("")
+  enabled            Boolean  @default(false)
+  modelId            String?
+  timeoutMs          Int      @default(30000)
+  maxCallsPerUserDay Int      @default(0)
+  model              AiModel? @relation(fields: [modelId], references: [id], onDelete: SetNull)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([enabled])
+  @@map("ai_tools")
+}

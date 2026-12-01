@@ -1,0 +1,7 @@
+// Enum: UserSubscriptionStatus
+
+enum UserSubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}

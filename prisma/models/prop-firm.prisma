@@ -1,0 +1,41 @@
+// Model: PropFirm
+
+model PropFirm {
+  id                      String              @id @default(cuid())
+  name                    String
+  status                  FirmStatus          @default(DRAFT)
+  isActive                Boolean             @default(false)
+  website                 String              @default("")
+  referralUrl             String              @default("")
+  logoUrl                 String              @default("")
+  headquarters            String              @default("")
+  foundedYear             String              @default("")
+  description             String              @default("")
+  supportEmail            String              @default("")
+  platformNames           String[]            @default([])
+  markets                 String[]            @default([])
+  supportedCountries      String[]            @default([])
+  restrictedCountries     String[]            @default([])
+  payoutFrequency         String              @default("")
+  firstPayoutAfter        String              @default("")
+  payoutMethods           String[]            @default([])
+  minimumPayout           String              @default("")
+  scalingPlan             String              @default("")
+  newsTradingAllowed      Boolean             @default(false)
+  overnightHoldingAllowed Boolean             @default(false)
+  weekendHoldingAllowed   Boolean             @default(false)
+  eaAllowed               Boolean             @default(false)
+  copyTradingAllowed      Boolean             @default(false)
+  consistencyRule         String              @default("")
+  prohibitedStrategies    String              @default("")
+  kycRequirements         String              @default("")
+  bestFor                 String[]            @default([])
+  disclosures             String              @default("")
+  challengePlans          PropChallengePlan[]
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
+
+  @@index([status, isActive])
+  @@index([name])
+  @@map("prop_firms")
+}

@@ -1,0 +1,6 @@
+// Enum: PriceAlertDirection
+
+enum PriceAlertDirection {
+  ABOVE
+  BELOW
+}

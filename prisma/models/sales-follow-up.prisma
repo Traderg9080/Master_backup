@@ -1,0 +1,20 @@
+// Model: SalesFollowUp
+
+model SalesFollowUp {
+  id          String         @id @default(cuid())
+  leadId      String
+  title       String
+  dueAt       DateTime
+  method      FollowUpMethod @default(CALL)
+  status      FollowUpStatus @default(SCHEDULED)
+  assignedTo  String         @default("Sales Team")
+  outcome     String         @default("") @db.Text
+  completedAt DateTime?
+  lead        SalesLead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([status, dueAt])
+  @@index([leadId, dueAt])
+  @@map("sales_follow_ups")
+}
