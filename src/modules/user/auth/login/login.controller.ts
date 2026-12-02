@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+﻿import type { Request, Response } from "express";
 import { env } from "../../../../config/env";
 import { prisma } from "../../../../lib/prisma";
 import { authenticateUser } from "./login.service";
@@ -17,7 +17,7 @@ export async function loginController(req: Request, res: Response): Promise<void
   res.cookie(USER_COOKIE, result.accessToken, {
     httpOnly: true,
     secure: env.NODE_ENV === "production",
-    sameSite: "lax",
+    sameSite: env.NODE_ENV === "production" ? "none" : "lax",
     maxAge: 8 * 60 * 60 * 1000,
     path: "/"
   });
@@ -60,7 +60,7 @@ export async function meController(req: Request, res: Response): Promise<void> {
   });
 
   if (!user || user.status !== "ACTIVE") {
-    res.clearCookie(USER_COOKIE, { path: "/" });
+    res.clearCookie(USER_COOKIE, { path: "/", httpOnly: true, secure: env.NODE_ENV === "production", sameSite: env.NODE_ENV === "production" ? "none" : "lax" });
     res.status(401).json({ success: false, message: "User account is unavailable" });
     return;
   }
@@ -69,6 +69,7 @@ export async function meController(req: Request, res: Response): Promise<void> {
 }
 
 export function logoutController(_req: Request, res: Response): void {
-  res.clearCookie(USER_COOKIE, { path: "/" });
+  res.clearCookie(USER_COOKIE, { path: "/", httpOnly: true, secure: env.NODE_ENV === "production", sameSite: env.NODE_ENV === "production" ? "none" : "lax" });
   res.json({ success: true, message: "Logged out successfully" });
 }
+
