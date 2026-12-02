@@ -3,4 +3,5 @@
 enum SubscriptionSource {
   MANUAL
   AUTOMATIC
+  WALLET
 }

@@ -2,7 +2,8 @@ import type { AiProvider, AiProviderKind } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../lib/prisma";
 import { decryptProviderApiKey } from "../../admin/ai-tools/ai-provider-crypto.service";
-import { assertAiCreditsAvailable, chargeAiUsageCredits, getAiRequestCreditCost } from "../../admin/credits/credits.service";
+import { assertAiCreditsAvailable, calculateAiWalletCreditCharge, chargeAiUsageCredits, getAiWalletPricing } from "../../admin/credits/credits.service";
+import { chargePurchasedAiTokens, getPurchasedAiTokenBalance, getPurchasedAiTokenUsage, getWalletCreditAutoTokenConversion } from "../credits/ai-token-purchases.service";
 import type { UserAiChatInput } from "./user-ai.validation";
 import { buildUserTradingContext } from "../recommendations/user-trading-context.service";
 import { getUserLiveTicker } from "../market-data/user-market-data.service";
@@ -524,13 +525,17 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
   const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const minuteStart = new Date(Date.now() - 60_000);
-  const [userRequestsToday, userTokensToday, userTokensMonth, globalRequestsMinute, globalMonthCost, userMonthCost] = await Promise.all([
+  const [userRequestsToday, userTokensToday, userTokensMonth, globalRequestsMinute, globalMonthCost, userMonthCost, purchasedTokensToday, purchasedTokensMonth, purchasedTokenBalance, walletAutoConversion] = await Promise.all([
     prisma.aiUsageLog.count({ where: { userId, createdAt: { gte: dayStart } } }),
     prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: dayStart } }, _sum: { inputTokens: true, outputTokens: true } }),
     prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true } }),
     prisma.aiUsageLog.count({ where: { createdAt: { gte: minuteStart } } }),
     prisma.aiUsageLog.aggregate({ where: { createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } }),
-    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } })
+    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } }),
+    getPurchasedAiTokenUsage(userId, dayStart),
+    getPurchasedAiTokenUsage(userId, monthStart),
+    getPurchasedAiTokenBalance(userId),
+    getWalletCreditAutoTokenConversion(userId)
   ]);
 
   const requestsPerMinute = effectiveLimits.requestsPerMinute;
@@ -541,22 +546,62 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
       resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString()
     });
   }
-  const previousDayTokens = (userTokensToday._sum.inputTokens ?? 0) + (userTokensToday._sum.outputTokens ?? 0);
-  const previousMonthTokens = (userTokensMonth._sum.inputTokens ?? 0) + (userTokensMonth._sum.outputTokens ?? 0);
-  const remainingDayTokens = effectiveLimits.tokensPerUserDay > 0 ? effectiveLimits.tokensPerUserDay - previousDayTokens - estimatedInputTokens : selectedModel.maxOutputTokens;
-  const remainingMonthTokens = effectiveLimits.tokensPerUserMonth > 0 ? effectiveLimits.tokensPerUserMonth - previousMonthTokens - estimatedInputTokens : selectedModel.maxOutputTokens;
+  // Purchased top-up tokens are removed from logged AI usage before evaluating subscription quotas.
+  // This keeps top-ups separate: they extend usage without consuming the user's next daily/monthly plan allowance.
+  const previousDayTokens = Math.max(0, (userTokensToday._sum.inputTokens ?? 0) + (userTokensToday._sum.outputTokens ?? 0) - purchasedTokensToday);
+  const previousMonthTokens = Math.max(0, (userTokensMonth._sum.inputTokens ?? 0) + (userTokensMonth._sum.outputTokens ?? 0) - purchasedTokensMonth);
+  const hasPlanTokenCap = effectiveLimits.tokensPerUserDay > 0 || effectiveLimits.tokensPerUserMonth > 0;
+  const remainingPlanDay = effectiveLimits.tokensPerUserDay > 0 ? Math.max(0, effectiveLimits.tokensPerUserDay - previousDayTokens) : Number.POSITIVE_INFINITY;
+  const remainingPlanMonth = effectiveLimits.tokensPerUserMonth > 0 ? Math.max(0, effectiveLimits.tokensPerUserMonth - previousMonthTokens) : Number.POSITIVE_INFINITY;
+  const remainingPlanTokens = Math.min(remainingPlanDay, remainingPlanMonth);
+  const autoConvertibleTokens = walletAutoConversion.enabled ? walletAutoConversion.walletCredits * walletAutoConversion.tokensPerCredit : 0;
+  const availableExtraTokens = purchasedTokenBalance + autoConvertibleTokens;
+  const availableTokenBudget = hasPlanTokenCap ? remainingPlanTokens + availableExtraTokens : Number.POSITIVE_INFINITY;
   const remainingContextTokens = selectedModel.contextTokens > 0 ? selectedModel.contextTokens - estimatedInputTokens : selectedModel.maxOutputTokens;
-  const outputTokenLimit = Math.min(selectedModel.maxOutputTokens, remainingDayTokens, remainingMonthTokens, remainingContextTokens);
-  if (outputTokenLimit < 1) throw httpError("You have reached your daily/monthly token limit or the selected model context limit.", 429, "AI_TOKEN_LIMIT_REACHED");
+  const outputTokenLimit = Math.min(selectedModel.maxOutputTokens, availableTokenBudget - estimatedInputTokens, remainingContextTokens);
+  if (outputTokenLimit < 1) {
+    const limitMessage = walletAutoConversion.enabled
+      ? "Your subscription AI token allowance is used. Add wallet credits or wait for your plan allowance to reset; eligible wallet credits convert automatically into AI tokens."
+      : walletAutoConversion.walletCreditTopupEnabled
+        ? "Your subscription AI token allowance is used. You can submit a manual wallet-credit purchase request; Admin must enable automatic wallet-to-token conversion before those credits extend AI usage."
+        : "You have reached your daily/monthly subscription AI token allowance. Wait for your plan allowance to reset or contact the administrator to enable wallet-credit conversion.";
+    throw httpError(limitMessage, 429, "AI_TOKEN_LIMIT_REACHED", {
+      purchasedTokenBalance, walletCreditsAvailable: walletAutoConversion.walletCredits,
+      autoConversionEnabled: walletAutoConversion.enabled, walletCreditTopupEnabled: walletAutoConversion.walletCreditTopupEnabled,
+      aiTokensPerCredit: walletAutoConversion.tokensPerCredit,
+      remainingPlanTokens: Number.isFinite(remainingPlanTokens) ? remainingPlanTokens : null
+    });
+  }
+  const projectedTotalTokens = estimatedInputTokens + outputTokenLimit;
+  const projectedPurchasedTokens = hasPlanTokenCap ? Math.max(0, projectedTotalTokens - remainingPlanTokens) : 0;
+  if (projectedPurchasedTokens > availableExtraTokens) {
+    const limitMessage = walletAutoConversion.enabled
+      ? "Your included AI tokens and converted token reserve are insufficient. Add wallet credits to continue; Admin conversion settings determine how many tokens each credit provides."
+      : walletAutoConversion.walletCreditTopupEnabled
+        ? "Your included AI token allowance is nearly exhausted. You can submit a manual wallet-credit purchase request, but Admin must enable automatic conversion before those credits extend AI usage."
+        : "Your included AI token allowance is nearly exhausted. Wait for it to reset or contact the administrator.";
+    throw httpError(limitMessage, 429, "AI_TOKEN_LIMIT_REACHED", {
+      purchasedTokenBalance, walletCreditsAvailable: walletAutoConversion.walletCredits,
+      autoConversionEnabled: walletAutoConversion.enabled, walletCreditTopupEnabled: walletAutoConversion.walletCreditTopupEnabled,
+      aiTokensPerCredit: walletAutoConversion.tokensPerCredit,
+      remainingPlanTokens: Number.isFinite(remainingPlanTokens) ? remainingPlanTokens : null
+    });
+  }
   const projectedInputCost = Number(selectedModel.inputCostPerMillion) || 0;
   const projectedOutputCost = Number(selectedModel.outputCostPerMillion) || 0;
   const projectedCost = (estimatedInputTokens * projectedInputCost + outputTokenLimit * projectedOutputCost) / 1_000_000;
   if (effectiveLimits.monthlyBudgetUsd > 0 && (globalMonthCost._sum.estimatedCostUsd ?? 0) + projectedCost > effectiveLimits.monthlyBudgetUsd) throw httpError("Trader World AI has reached its platform-wide monthly usage budget.", 429, "AI_MONTHLY_BUDGET_REACHED");
   if (planAiCaps.aiMonthlyBudgetUsd != null && planAiCaps.aiMonthlyBudgetUsd > 0 && (userMonthCost._sum.estimatedCostUsd ?? 0) + projectedCost > planAiCaps.aiMonthlyBudgetUsd) throw httpError("You have reached the monthly AI budget included with your subscription plan.", 429, "AI_PLAN_MONTHLY_BUDGET_REACHED");
 
-  // Admin can set 0 to retain subscription-only AI quotas, or a positive per-successful-response credit price.
-  const aiRequestCreditCost = await getAiRequestCreditCost();
-  if (aiRequestCreditCost > 0) await assertAiCreditsAvailable(userId, aiRequestCreditCost);
+  // Admin controls wallet charging: OFF, fixed credits per successful response, or credits
+  // calculated from actual provider token usage. The projection is checked before provider work;
+  // the final debit below uses measured input + output tokens only after success.
+  const walletPricing = await getAiWalletPricing();
+  const projectedWalletBillableTokens = walletPricing.mode === "PER_TOKEN"
+    ? Math.max(0, projectedTotalTokens - projectedPurchasedTokens)
+    : projectedTotalTokens;
+  const projectedWalletCharge = calculateAiWalletCreditCharge(walletPricing, projectedWalletBillableTokens);
+  if (projectedWalletCharge > 0) await assertAiCreditsAvailable(userId, projectedWalletCharge);
 
   const maxConcurrent = effectiveLimits.maxConcurrentRequests;
   // Re-check after async quota reads so two simultaneous requests from one user cannot both pass the initial guard.
@@ -579,7 +624,12 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
     const inputCost = Number(selectedModel.inputCostPerMillion) || 0;
     const outputCost = Number(selectedModel.outputCostPerMillion) || 0;
     const estimatedCostUsd = (generated.inputTokens * inputCost + generated.outputTokens * outputCost) / 1_000_000;
-    await chargeAiUsageCredits(userId, mode, aiRequestId, aiRequestCreditCost);
+    const actualTotalTokens = generated.inputTokens + generated.outputTokens;
+    const actualPurchasedTokens = hasPlanTokenCap ? Math.max(0, actualTotalTokens - remainingPlanTokens) : 0;
+    if (actualPurchasedTokens > 0) await chargePurchasedAiTokens(userId, aiRequestId, actualPurchasedTokens, walletAutoConversion.enabled ? walletAutoConversion.tokensPerCredit : 0);
+    const walletBillableTokens = walletPricing.mode === "PER_TOKEN" ? Math.max(0, actualTotalTokens - actualPurchasedTokens) : actualTotalTokens;
+    const actualWalletCharge = calculateAiWalletCreditCharge(walletPricing, walletBillableTokens);
+    await chargeAiUsageCredits(userId, mode, aiRequestId, actualWalletCharge);
     await writeUsage({
       userId,
       providerId: provider.id,

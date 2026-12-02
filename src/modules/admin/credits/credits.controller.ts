@@ -1,4 +1,6 @@
 import type { Request, Response } from "express";
+import { decideAiTokenPurchaseRequest, listAiTokenPurchaseRequests } from "./ai-token-purchases.admin.service";
+import { decideWalletCreditTopup, listWalletCreditTopups } from "./wallet-credit-topups.admin.service";
 import {
   adjustCredits,
   deleteRewardRule,
@@ -94,4 +96,38 @@ export async function initializeCreditWalletController(req: Request, res: Respon
   const adminId = getAdminId(req, res);
   if (!adminId) return;
   res.status(201).json(await initializeCreditWallet(routeParam(req.params.userId), adminId));
+}
+
+export async function listAiTokenPurchaseRequestsController(_req: Request, res: Response): Promise<void> {
+  res.json({ success: true, data: await listAiTokenPurchaseRequests() });
+}
+
+export async function decideAiTokenPurchaseRequestController(req: Request, res: Response): Promise<void> {
+  const adminId = getAdminId(req, res);
+  if (!adminId) return;
+  const id = routeParam(req.params.id);
+  const action = req.body?.action;
+  const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
+  if (!id || !["APPROVE", "REJECT"].includes(action) || notes.length < 3 || notes.length > 1000) {
+    res.status(400).json({ success: false, message: "Choose Approve or Reject and provide a review note of 3–1,000 characters." });
+    return;
+  }
+  res.json({ success: true, data: await decideAiTokenPurchaseRequest(id, action, notes, adminId) });
+}
+
+
+export async function listWalletCreditTopupsController(_req: Request, res: Response): Promise<void> {
+  res.json({ success: true, data: await listWalletCreditTopups() });
+}
+
+export async function decideWalletCreditTopupController(req: Request, res: Response): Promise<void> {
+  const adminId = getAdminId(req, res);
+  if (!adminId) return;
+  const id = routeParam(req.params.id);
+  const action = req.body?.action;
+  const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
+  if (!id || !["APPROVE", "REJECT"].includes(action) || notes.length < 3 || notes.length > 1000) {
+    res.status(400).json({ success: false, message: "Choose Approve or Reject and provide a review note of 3–1,000 characters." }); return;
+  }
+  res.json({ success: true, data: await decideWalletCreditTopup(id, action, notes, adminId) });
 }

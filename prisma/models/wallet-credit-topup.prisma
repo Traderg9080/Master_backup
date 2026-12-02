@@ -1,0 +1,24 @@
+// Manual wallet-credit purchases. Credit balance is allocated only after Admin approval.
+model WalletCreditTopupRequest {
+  id               String   @id @default(cuid())
+  userId           String
+  idempotencyKey   String   @unique
+  creditAmount     Int
+  packCount        Int
+  amountPaise      Int
+  currency         String   @default("INR")
+  status           String   @default("PENDING")
+  paymentMethod    String   @default("UPI")
+  paymentReference String   @default("")
+  notes            String   @default("")
+  proofUrl         String?
+  proofName        String?
+  reviewNotes      String?
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId, status, createdAt])
+  @@map("wallet_credit_topup_requests")
+}

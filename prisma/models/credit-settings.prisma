@@ -1,6 +1,36 @@
 // Model: CreditSettings
 
 model CreditSettings {
+  walletCreditAutoTokenConversionEnabled Boolean @default(false)
+
+  walletCreditTopupInstructions String @default("")
+
+  walletCreditTopupPriceInr Int @default(99)
+
+  walletCreditsPerTopupPack Int @default(100)
+
+  walletCreditTopupEnabled Boolean @default(false)
+
+  aiTokenTopupInstructions String @default("")
+
+  aiTokenTopupPriceInr Int @default(99)
+
+  aiTokensPerTopupPack Int @default(10000)
+
+  aiTokenTopupEnabled Boolean @default(false)
+
+  walletCheckoutEnabled Boolean @default(true)
+
+  aiTokensPerCredit Int @default(100)
+
+  aiCreditPricingMode String @default("OFF")
+
+  usdToInrRate Float @default(0)
+
+  currencyPerCredit Float @default(1)
+
+  walletCurrency String @default("INR")
+
   id                      String   @id @default("default")
   dailyClaimEnabled       Boolean  @default(false)
   aiRequestCreditCost     Int      @default(0)

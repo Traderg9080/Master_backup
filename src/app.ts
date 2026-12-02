@@ -45,7 +45,7 @@ app.use(cors({
   credentials: true
 }));
 
-app.use(express.json({ limit: "35mb" }));
+app.use(express.json({ limit: "35mb", verify: (req, _res, buffer) => { (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer); } }));
 app.use(express.urlencoded({ extended: false, limit: "2mb" }));
 app.use(cookieParser());
 app.use(apiRateLimiter);
@@ -53,6 +53,7 @@ app.use(apiRateLimiter);
 app.get("/health", (_req, res) => {
   res.json({ success: true, status: "ok", service: "traderworld-admin-backend", runtime: "typescript" });
 });
+
 
 // Shared backend: separate namespaces for USER and ADMIN authorization.
 app.use("/api/user/auth", userAuthRoutes);

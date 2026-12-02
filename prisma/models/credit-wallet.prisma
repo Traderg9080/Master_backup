@@ -1,6 +1,10 @@
 // Model: CreditWallet
 
 model CreditWallet {
+  currencyPerCredit Float @default(1)
+
+  currencyCode String @default("INR")
+
   id             String       @id @default(cuid())
   userId         String       @unique
   balance        Int          @default(0)

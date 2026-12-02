@@ -323,6 +323,8 @@ async function allocatePlanCredits(
     create: {
       userId: args.userId,
       balance: user.credits,
+      currencyCode: settings?.walletCurrency === "USD" ? "USD" : "INR",
+      currencyPerCredit: settings?.currencyPerCredit && settings.currencyPerCredit > 0 ? settings.currencyPerCredit : 1,
       lifetimeEarned: Math.max(0, user.credits),
       lifetimeSpent: 0,
       status: "ACTIVE"
@@ -349,7 +351,9 @@ async function allocatePlanCredits(
       type: "ALLOCATION",
       amount: args.credits,
       balanceAfter: updated.balance,
-      reason: `Subscription plan credits: ${args.planName}`,
+      currencyCode: wallet.currencyCode,
+      currencyPerCredit: wallet.currencyPerCredit,
+      reason: `Subscription plan wallet credits: ${args.planName}`,
       referenceId: args.subscriptionId,
       idempotencyKey,
       adminId: args.adminId

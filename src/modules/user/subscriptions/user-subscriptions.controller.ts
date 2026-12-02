@@ -4,9 +4,10 @@ import {
   getMySubscriptionAccess,
   getMySubscriptionCenter,
   listMySubscriptionRequests,
+  purchaseMySubscriptionWithWallet,
   uploadMySubscriptionRequestProof,
 } from "./user-subscriptions.service";
-import { subscriptionRequestMetadataSchema, userSubscriptionRequestParamsSchema } from "./user-subscriptions.validation";
+import { subscriptionRequestMetadataSchema, userSubscriptionRequestParamsSchema, walletPurchaseSchema } from "./user-subscriptions.validation";
 
 function getUserId(req: Request, res: Response): string | null {
   const id = req.user?.sub;
@@ -46,6 +47,19 @@ export async function listMySubscriptionRequestsController(req: Request, res: Re
   const userId = getUserId(req, res);
   if (!userId) return;
   res.json({ success: true, data: { requests: await listMySubscriptionRequests(userId) } });
+}
+
+
+export async function purchaseMySubscriptionWithWalletController(req: Request, res: Response): Promise<void> {
+  const userId = getUserId(req, res);
+  if (!userId) return;
+  const parsed = walletPurchaseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ") });
+    return;
+  }
+  const result = await purchaseMySubscriptionWithWallet(userId, parsed.data.planId, parsed.data.idempotencyKey);
+  res.status(result.alreadyPurchased ? 200 : 201).json({ success: true, data: result, message: result.alreadyPurchased ? "This wallet purchase was already completed." : "Your subscription was activated using wallet credits." });
 }
 
 export async function createMySubscriptionRequestController(req: Request, res: Response): Promise<void> {

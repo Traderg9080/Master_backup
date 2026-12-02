@@ -1,0 +1,11 @@
+// Tracks purchased-token overage separately so it never consumes subscription quota.
+model AiTokenUsage {
+  id        String   @id @default(cuid())
+  userId    String
+  requestId String   @unique
+  tokens    Int
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("ai_token_usages")
+}

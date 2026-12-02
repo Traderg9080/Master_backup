@@ -18,7 +18,11 @@ import {
   updateRewardRuleController,
   updateWalletStatusController,
   deleteRewardRuleController,
-  initializeCreditWalletController
+  initializeCreditWalletController,
+  listAiTokenPurchaseRequestsController,
+  decideAiTokenPurchaseRequestController,
+  listWalletCreditTopupsController,
+  decideWalletCreditTopupController
 } from "./credits.controller";
 
 const router = Router();
@@ -40,6 +44,10 @@ const dailyRewardLimiter = rateLimit({
 });
 
 router.get("/config", getCreditsConfigController);
+router.get("/ai-token-purchases", listAiTokenPurchaseRequestsController);
+router.post("/ai-token-purchases/:id/decision", adjustmentLimiter, decideAiTokenPurchaseRequestController);
+router.get("/wallet-topups", listWalletCreditTopupsController);
+router.post("/wallet-topups/:id/decision", adjustmentLimiter, decideWalletCreditTopupController);
 router.post("/adjustments", adjustmentLimiter, validate(adjustCreditsSchema), adjustCreditsController);
 router.put("/settings", validate(creditSettingsSchema), saveCreditSettingsController);
 router.post("/reward-rules", validate(rewardRuleInputSchema), createRewardRuleController);

@@ -1,0 +1,12 @@
+// Purchased AI-token balances are separate from subscription daily/monthly plan allowances.
+model AiTokenWallet {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  balance          Int      @default(0)
+  lifetimePurchased Int     @default(0)
+  lifetimeUsed     Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("ai_token_wallets")
+}

@@ -1,6 +1,10 @@
 // Model: CreditTransaction
 
 model CreditTransaction {
+  currencyPerCredit Float?
+
+  currencyCode String?
+
   id             String                @id @default(cuid())
   userId         String
   type           CreditTransactionType

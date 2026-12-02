@@ -44,11 +44,33 @@ export const rewardRuleInputSchema = z.object({
 export const creditSettingsSchema = z.object({
   dailyClaimEnabled: z.boolean(),
   aiRequestCreditCost: z.number().int().min(0).max(1_000_000),
+  walletCurrency: z.enum(["INR", "USD"]),
+  walletCheckoutEnabled: z.boolean(),
+  aiTokenTopupEnabled: z.boolean(),
+  aiTokensPerTopupPack: z.number().int().min(100).max(100_000_000),
+  aiTokenTopupPriceInr: z.number().int().min(1).max(10_000_000),
+  aiTokenTopupInstructions: z.string().max(3000),
+  walletCreditTopupEnabled: z.boolean(),
+  walletCreditsPerTopupPack: z.number().int().min(1).max(100000000),
+  walletCreditTopupPriceInr: z.number().int().min(1).max(10000000),
+  walletCreditTopupInstructions: z.string().max(3000),
+  walletCreditAutoTokenConversionEnabled: z.boolean(),
+  currencyPerCredit: z.number().finite().min(0.000001).max(1_000_000),
+  usdToInrRate: z.number().finite().min(0).max(1_000_000),
+  aiCreditPricingMode: z.enum(["OFF", "PER_REQUEST", "PER_TOKEN"]),
+  aiTokensPerCredit: z.number().int().min(1).max(1_000_000_000),
   dailyRewardCredits: z.number().int().min(0).max(1_000_000),
   dailyClaimCooldownHours: z.number().int().min(1).max(8760),
   maxWalletBalance: z.number().int().min(1).max(2_000_000_000),
   allowNegativeBalances: z.boolean()
-}).strict();
+}).strict().superRefine((value, ctx) => {
+  if (value.walletCreditTopupEnabled && !value.walletCreditTopupInstructions.trim()) {
+    ctx.addIssue({ code: "custom", path: ["walletCreditTopupInstructions"], message: "Add manual payment instructions before enabling wallet credit top-ups." });
+  }
+  if (value.aiTokenTopupEnabled && !value.aiTokenTopupInstructions.trim()) {
+    ctx.addIssue({ code: "custom", path: ["aiTokenTopupInstructions"], message: "Add manual payment instructions (UPI, bank, crypto or other supported method) before enabling AI token purchases." });
+  }
+});
 
 export const userIdParamsSchema = z.object({
   userId: z.string().trim().min(1).max(128)
