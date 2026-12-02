@@ -1,8 +1,8 @@
-import type { AiProvider, AiProviderKind } from "@prisma/client";
+﻿import type { AiProvider, AiProviderKind } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../lib/prisma";
 import { decryptProviderApiKey } from "../../admin/ai-tools/ai-provider-crypto.service";
-import { assertAiCreditsAvailable, calculateAiWalletCreditCharge, chargeAiUsageCredits, getAiWalletPricing } from "../../admin/credits/credits.service";
+// AI assistant billing uses subscription token quota first, then the existing wallet-credit → AI-token reserve conversion path.
 import { chargePurchasedAiTokens, getPurchasedAiTokenBalance, getPurchasedAiTokenUsage, getWalletCreditAutoTokenConversion } from "../credits/ai-token-purchases.service";
 import type { UserAiChatInput } from "./user-ai.validation";
 import { buildUserTradingContext } from "../recommendations/user-trading-context.service";
@@ -593,15 +593,12 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
   if (effectiveLimits.monthlyBudgetUsd > 0 && (globalMonthCost._sum.estimatedCostUsd ?? 0) + projectedCost > effectiveLimits.monthlyBudgetUsd) throw httpError("Trader World AI has reached its platform-wide monthly usage budget.", 429, "AI_MONTHLY_BUDGET_REACHED");
   if (planAiCaps.aiMonthlyBudgetUsd != null && planAiCaps.aiMonthlyBudgetUsd > 0 && (userMonthCost._sum.estimatedCostUsd ?? 0) + projectedCost > planAiCaps.aiMonthlyBudgetUsd) throw httpError("You have reached the monthly AI budget included with your subscription plan.", 429, "AI_PLAN_MONTHLY_BUDGET_REACHED");
 
-  // Admin controls wallet charging: OFF, fixed credits per successful response, or credits
-  // calculated from actual provider token usage. The projection is checked before provider work;
-  // the final debit below uses measured input + output tokens only after success.
-  const walletPricing = await getAiWalletPricing();
-  const projectedWalletBillableTokens = walletPricing.mode === "PER_TOKEN"
-    ? Math.max(0, projectedTotalTokens - projectedPurchasedTokens)
-    : projectedTotalTokens;
-  const projectedWalletCharge = calculateAiWalletCreditCharge(walletPricing, projectedWalletBillableTokens);
-  if (projectedWalletCharge > 0) await assertAiCreditsAvailable(userId, projectedWalletCharge);
+  // Subscription-first billing: do not debit wallet credits for this AI request here.
+  // The plan token allowance is consumed first above. Once it is exhausted,
+  // chargePurchasedAiTokens() below uses the existing AI-token reserve and, when
+  // Admin has enabled auto-conversion, converts wallet credits to AI tokens at
+  // the configured aiTokensPerCredit rate. This avoids charging included plan
+  // tokens as wallet credits or charging the same overage twice.
 
   const maxConcurrent = effectiveLimits.maxConcurrentRequests;
   // Re-check after async quota reads so two simultaneous requests from one user cannot both pass the initial guard.
@@ -627,9 +624,8 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
     const actualTotalTokens = generated.inputTokens + generated.outputTokens;
     const actualPurchasedTokens = hasPlanTokenCap ? Math.max(0, actualTotalTokens - remainingPlanTokens) : 0;
     if (actualPurchasedTokens > 0) await chargePurchasedAiTokens(userId, aiRequestId, actualPurchasedTokens, walletAutoConversion.enabled ? walletAutoConversion.tokensPerCredit : 0);
-    const walletBillableTokens = walletPricing.mode === "PER_TOKEN" ? Math.max(0, actualTotalTokens - actualPurchasedTokens) : actualTotalTokens;
-    const actualWalletCharge = calculateAiWalletCreditCharge(walletPricing, walletBillableTokens);
-    await chargeAiUsageCredits(userId, mode, aiRequestId, actualWalletCharge);
+    // No separate per-request/per-token wallet debit here. Plan tokens are included;
+    // overage is handled exactly once by chargePurchasedAiTokens() above.
     await writeUsage({
       userId,
       providerId: provider.id,
@@ -682,3 +678,4 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
     activeUsers.delete(userId);
   }
 }
+
