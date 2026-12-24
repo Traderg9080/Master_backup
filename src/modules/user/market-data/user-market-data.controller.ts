@@ -103,7 +103,8 @@ export async function getLiveChartController(req: Request, res: Response): Promi
   const instrumentId = Array.isArray(req.params.instrumentId) ? req.params.instrumentId[0] : req.params.instrumentId;
   if (!instrumentId || instrumentId.length > 191) { res.status(400).json({ success: false, message: "Invalid instrumentId." }); return; }
   const range = typeof req.query.range === "string" ? req.query.range : "24h";
-  res.json({ success: true, data: await getLiveChart(userId, instrumentId, range, typeof req.query.currency === "string" ? req.query.currency : undefined) });
+  const timeframe = typeof req.query.timeframe === "string" && ["1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W"].includes(req.query.timeframe) ? req.query.timeframe : undefined;
+  res.json({ success: true, data: await getLiveChart(userId, instrumentId, range, typeof req.query.currency === "string" ? req.query.currency : undefined, timeframe) });
 }
 
 export async function getPairBreakdownController(req: Request, res: Response): Promise<void> {

@@ -20,7 +20,8 @@ const FREE_MODULES = [
 ];
 
 const PAID_AI_MODULES = new Set([
-  "ai-assistant", "chart-strategy-ai", "account-auditor", "trading-news-ai",
+  "ai-assistant", "chart-strategy-ai",
+  "ai-signal-analysis", "account-auditor", "trading-news-ai",
   "economic-calendar", "why-market-moving", "central-bank-intelligence",
   "news-impact-analyzer", "daily-market-brief",
 ]);
@@ -50,7 +51,7 @@ function toUserModules(values: string[]): string[] {
   };
   const known = new Set([
     "ai-assistant", "tool-library", "overview", "trader-passport", "watchlist", "alerts", "journal",
-    "saved-analysis", "chart-strategy-ai", "calculators", "account-auditor", "risk-planner",
+    "saved-analysis", "chart-strategy-ai", "ai-signal-analysis", "calculators", "account-auditor", "risk-planner",
     "pre-trade-checklist", "broker-comparison", "prop-firm-comparison", "trading-news-ai",
     "economic-calendar", "why-market-moving", "central-bank-intelligence", "news-impact-analyzer",
     "daily-market-brief", "credits-usage", "subscriptions", "polling", "help-resources",

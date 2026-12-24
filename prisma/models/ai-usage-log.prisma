@@ -1,6 +1,14 @@
 // Model: AiUsageLog
 
 model AiUsageLog {
+  module String?
+  tokenSource String?
+  costSource String?
+  apiModel String?
+  providerLabel String?
+  inputRate Float?
+  outputRate Float?
+  promptLabel String?
   id               String      @id @default(cuid())
   userId           String?
   providerId       String?

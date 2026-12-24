@@ -414,6 +414,33 @@ const RANGE_CFG: Record<string, { binance: string; twelve: string; count: number
   "30d": { binance: "2h", twelve: "2h", count: 360, hours: 720 }
 };
 
+/** Exact provider intervals for AI signal analysis; never relabel a fallback interval as the requested one. */
+const SIGNAL_TIMEFRAME_CFG: Record<string, { binance: string; twelve: string; yahooRange: string; yahooInterval: string; count: number; cacheMs: number }> = {
+  "1m":  { binance: "1m",  twelve: "1min",  yahooRange: "1d",  yahooInterval: "1m",   count: 400, cacheMs: 12_000 },
+  "5m":  { binance: "5m",  twelve: "5min",  yahooRange: "1d",  yahooInterval: "5m",   count: 288, cacheMs: 20_000 },
+  "15m": { binance: "15m", twelve: "15min", yahooRange: "5d",  yahooInterval: "15m",  count: 300, cacheMs: 45_000 },
+  "30m": { binance: "30m", twelve: "30min", yahooRange: "5d",  yahooInterval: "30m",  count: 300, cacheMs: 60_000 },
+  "1H":  { binance: "1h",  twelve: "1h",    yahooRange: "1mo", yahooInterval: "60m",  count: 300, cacheMs: 90_000 },
+  "4H":  { binance: "4h",  twelve: "4h",    yahooRange: "3mo", yahooInterval: "60m",  count: 300, cacheMs: 180_000 },
+  "1D":  { binance: "1d",  twelve: "1day",  yahooRange: "1y",  yahooInterval: "1d",   count: 250, cacheMs: 300_000 },
+  "1W":  { binance: "1w",  twelve: "1week", yahooRange: "5y",  yahooInterval: "1wk",  count: 260, cacheMs: 900_000 }
+};
+
+function aggregateCandlePoints(points: Candle[], intervalMs: number): Candle[] {
+  const buckets = new Map<number, Candle>();
+  for (const point of points) {
+    const key = Math.floor(point.time.getTime() / intervalMs) * intervalMs;
+    const existing = buckets.get(key);
+    if (!existing) buckets.set(key, { ...point, time: new Date(key) });
+    else {
+      existing.high = Math.max(existing.high, point.high);
+      existing.low = Math.min(existing.low, point.low);
+      existing.close = point.close;
+    }
+  }
+  return [...buckets.values()].sort((a, b) => a.time.getTime() - b.time.getTime());
+}
+
 function flatCandles(value: number, hours: number): Candle[] {
   const end = Date.now();
   return Array.from({ length: 24 }, (_, i) => ({ time: new Date(end - (23 - i) * (hours * 3600_000 / 23)), open: value, high: value, low: value, close: value }));
@@ -426,10 +453,11 @@ const YAHOO_CFG: Record<string, { range: string; interval: string }> = {
   "7d": { range: "5d", interval: "30m" },
   "30d": { range: "1mo", interval: "60m" }
 };
-async function fetchYahooFxCandles(base: string, quote: string, range: string): Promise<Candle[]> {
+async function fetchYahooFxCandles(base: string, quote: string, range: string, timeframe?: string): Promise<Candle[]> {
   const b = base.toUpperCase(), q = quote.toUpperCase();
   const ticker = b === "USD" ? `${q}=X` : `${b}${q}=X`;
-  const cfg = YAHOO_CFG[range] ?? YAHOO_CFG["24h"];
+  const signalCfg = timeframe ? SIGNAL_TIMEFRAME_CFG[timeframe] : undefined;
+  const cfg = signalCfg ? { range: signalCfg.yahooRange, interval: signalCfg.yahooInterval } : (YAHOO_CFG[range] ?? YAHOO_CFG["24h"]);
   let lastError: unknown = null;
   for (const host of ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]) {
     const controller = new AbortController();
@@ -448,15 +476,18 @@ async function fetchYahooFxCandles(base: string, quote: string, range: string): 
         const o = Number(quoteData.open?.[i]), h = Number(quoteData.high?.[i]), l = Number(quoteData.low?.[i]), c = Number(quoteData.close?.[i]);
         if (Number.isFinite(c) && c > 0) out.push({ time: new Date(t * 1000), open: Number.isFinite(o) && o > 0 ? o : c, high: Number.isFinite(h) && h > 0 ? h : c, low: Number.isFinite(l) && l > 0 ? l : c, close: c });
       });
-      if (out.length > 1) return out;
+      const normalized = timeframe === "4H" ? aggregateCandlePoints(out, 4 * 60 * 60_000) : out;
+      if (normalized.length > 1) return normalized;
       throw new Error("Yahoo returned too few candles");
     } catch (error) { lastError = error; } finally { clearTimeout(timer); }
   }
   throw lastError instanceof Error ? lastError : new Error("Yahoo unavailable");
 }
 
-async function fetchProviderCandles(item: any, range: string): Promise<{ points: Candle[]; source: string } | null> {
-  const cfg = RANGE_CFG[range] ?? RANGE_CFG["24h"];
+async function fetchProviderCandles(item: any, range: string, timeframe?: string): Promise<{ points: Candle[]; source: string } | null> {
+  const rangeCfg = RANGE_CFG[range] ?? RANGE_CFG["24h"];
+  const signalCfg = timeframe ? SIGNAL_TIMEFRAME_CFG[timeframe] : undefined;
+  const cfg = signalCfg ? { ...rangeCfg, binance: signalCfg.binance, twelve: signalCfg.twelve, count: signalCfg.count } : rangeCfg;
   if (item.market === "CRYPTO") {
     const sym = binanceSymbol(item);
     const invert = sym === "USDT_REF";
@@ -478,16 +509,21 @@ async function fetchProviderCandles(item: any, range: string): Promise<{ points:
   const pair = single ? `${code}/USD` : code.includes("/") ? code : `${item.baseCurrency}/${item.quoteCurrency}`;
   const provider = item.provider;
   const [yBase, yQuote] = pair.split("/");
-  const viaYahoo = async () => ({ points: await fetchYahooFxCandles(yBase, yQuote, range), source: "YAHOO" });
+  const viaYahoo = async () => ({ points: await fetchYahooFxCandles(yBase, yQuote, range, timeframe), source: "YAHOO" });
   const hasTwelve = provider?.apiKeyCiphertext && String(provider.vendor).toLowerCase().replace(/[^a-z0-9]/g, "").includes("twelvedata");
   if (!hasTwelve) { try { return await viaYahoo(); } catch { return null; } }
   try {
     const url = new URL("https://api.twelvedata.com/time_series");
     url.searchParams.set("symbol", pair); url.searchParams.set("interval", cfg.twelve); url.searchParams.set("outputsize", String(cfg.count));
+    // Normalize provider candle timestamps to UTC so cadence and freshness checks are timezone-stable.
+    url.searchParams.set("timezone", "UTC");
     url.searchParams.set("apikey", decryptMarketApiKey(provider.apiKeyCiphertext));
     const payload = await httpJson(url);
     const values: any[] = Array.isArray(payload?.values) ? payload.values : [];
-    const points = values.reverse().map((v) => ({ time: new Date(String(v.datetime).replace(" ", "T") + "Z"), open: Number(v.open), high: Number(v.high), low: Number(v.low), close: Number(v.close) })).filter((c) => Number.isFinite(c.close));
+    const points = values.reverse().map((v) => ({
+      time: new Date(String(v.datetime).replace(" ", "T") + "Z"),
+      open: Number(v.open), high: Number(v.high), low: Number(v.low), close: Number(v.close)
+    })).filter((c) => Number.isFinite(c.time.getTime()) && Number.isFinite(c.open) && Number.isFinite(c.high) && Number.isFinite(c.low) && Number.isFinite(c.close) && c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0 && c.high >= c.low);
     if (points.length > 1) return { points, source: "TWELVEDATA" };
     throw new Error("Twelve Data returned no candles");
   } catch (error) {
@@ -668,8 +704,10 @@ function isProviderRateLimit(error: unknown): error is { code?: string; retryAft
 }
 
 /** Real candles straight from the provider API (Binance / Twelve Data); stored samples are only a fallback. */
-export async function getLiveChart(userId: string, instrumentId: string, range: string, currency?: string) {
+export async function getLiveChart(userId: string, instrumentId: string, range: string, currency?: string, timeframe?: string) {
   const r = RANGE_CFG[range] ? range : "24h";
+  const requestedTimeframe = timeframe && SIGNAL_TIMEFRAME_CFG[timeframe] ? timeframe : undefined;
+  const storedTimeframe = r === "24h" ? "5m" : r === "7d" ? "15m" : "1H";
   const target = validTarget(currency);
 
   // Resolve instrument ownership before looking in cache. Admin catalogue instruments
@@ -685,7 +723,7 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
   }
   if (!item) throw Object.assign(new Error("Instrument not found."), { status: 404 });
 
-  const key = `${isCustom ? `user:${userId}` : "shared"}:${instrumentId}:${r}:${target ?? "native"}`;
+  const key = `${isCustom ? `user:${userId}` : "shared"}:${instrumentId}:${r}:${requestedTimeframe ?? "range-default"}:${target ?? "native"}`;
   const cached = chartCache.get(key);
   if (cached && Date.now() - cached.at < cached.ttl) return cached.data;
   const pending = chartInFlight.get(key);
@@ -700,7 +738,7 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
       providerError = "The market-data provider is cooling down after a rate limit. Showing the last available history where possible.";
     } else {
       try {
-        candles = await fetchProviderCandles(item, r);
+        candles = await fetchProviderCandles(item, r, requestedTimeframe);
         if (!candles) providerError = "No live-candle provider (API key) is configured for this instrument.";
       } catch (error) {
         if (isProviderRateLimit(error)) {
@@ -723,16 +761,29 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
           if (conv.converted) { outPoints = conv.points; outCurrency = target; if (outSource === "FIXED") outSource = "FX_DERIVED"; }
         } catch { /* the client converts with the latest rate instead */ }
       }
-      data = { points: outPoints, source: outSource, sampleCount: outPoints.length, currency: outCurrency, stale: false };
+      data = {
+        points: outPoints, source: outSource, sampleCount: outPoints.length, currency: outCurrency, stale: false,
+        instrumentId, instrumentSymbol: item.symbol, instrumentName: item.name, market: item.market,
+        requestedTimeframe: requestedTimeframe ?? storedTimeframe,
+        actualTimeframe: requestedTimeframe ?? storedTimeframe,
+        fetchedAt: new Date().toISOString()
+      };
     } else if (cached && cached.data.source !== "STORED" && Date.now() - cached.at <= 30 * 60_000) {
       data = { ...cached.data, stale: true, providerError };
     } else {
       const stored = isCustom ? await getUserCustomInstrumentHistory(userId, instrumentId, r) : await getInstrumentPriceHistory(instrumentId, r);
-      data = { ...stored, source: "STORED", providerError, currency: priceUnitOf(item), stale: true };
+      data = {
+        ...stored, source: "STORED", providerError, currency: priceUnitOf(item), stale: true,
+        instrumentId, instrumentSymbol: item.symbol, instrumentName: item.name, market: item.market,
+        requestedTimeframe: requestedTimeframe ?? storedTimeframe,
+        actualTimeframe: storedTimeframe,
+        fetchedAt: new Date().toISOString()
+      };
     }
     const cooldownActive = Date.now() < (providerCooldownUntil.get(providerKey) ?? 0);
     const fallbackTtl = cooldownActive ? 60_000 : 30_000;
-    chartCache.set(key, { at: Date.now(), ttl: ok ? candleTtl(String(item.market), r) : fallbackTtl, data });
+    const successTtl = requestedTimeframe ? SIGNAL_TIMEFRAME_CFG[requestedTimeframe].cacheMs : candleTtl(String(item.market), r);
+    chartCache.set(key, { at: Date.now(), ttl: ok ? successTtl : fallbackTtl, data });
     return data;
   })();
 

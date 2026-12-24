@@ -1,0 +1,9 @@
+model AiModuleRoute {
+  module String @id
+  modelId String?
+  promptId String?
+  historyTurns Int @default(1)
+  outputLimit Int @default(600)
+  updatedAt DateTime @updatedAt
+  @@map("ai_module_routes")
+}
