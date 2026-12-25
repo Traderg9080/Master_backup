@@ -42,7 +42,7 @@ export function parseUsage(value:unknown, fallbackInput:number,fallbackOutput:nu
   const i=count(u.prompt_tokens??u.input_tokens??u.promptTokenCount??u.prompt_eval_count);
   const o=count(u.completion_tokens??u.output_tokens??u.candidatesTokenCount??u.eval_count);
   const inputTokens=i===undefined?fallbackInput:i+(count(u.cache_creation_input_tokens)??0)+(count(u.cache_read_input_tokens)??0);
-  const outputTokens=o===undefined?fallbackOutput:o+(count(u.thoughtsTokenCount)??0);
+  const outputTokens=(o===undefined?fallbackOutput:o)+(count(u.thoughtsTokenCount)??0);
   return {inputTokens,outputTokens,tokenSource:i===undefined||o===undefined?"estimated":"provider",
     reportedCost:typeof u.cost==="number"&&Number.isFinite(u.cost)&&u.cost>=0?u.cost:undefined};
 }

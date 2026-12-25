@@ -1,3 +1,4 @@
+import { inspectProviderResponse, isOpenAiReasoningModel, isGroqGptOss, defaultReasoningHeadroom } from "./provider-response";
 import { family, instructions, limits, needsMarket, historyWindow, parseUsage, price } from "./module-policy";
 import type { AiProvider, AiProviderKind } from "@prisma/client";
 import { randomUUID } from "node:crypto";
@@ -206,21 +207,6 @@ async function getPlanAiCaps(userId: string): Promise<{
   };
 }
 
-function readOpenAiCompatible(payload: Record<string, unknown>, fallbackInput: number): ProviderResponse {
-  const choices = Array.isArray(payload.choices) ? payload.choices : [];
-  const choice = (choices[0] && typeof choices[0] === "object" ? choices[0] : {}) as Record<string, unknown>;
-  const message = (choice.message && typeof choice.message === "object" ? choice.message : {}) as Record<string, unknown>;
-  const content = message.content;
-  const reply = typeof content === "string"
-    ? content
-    : Array.isArray(content)
-      ? content.map((part) => part && typeof part === "object" ? String((part as Record<string, unknown>).text ?? "") : "").join("")
-      : "";
-  if (!reply.trim()) throw httpError("The AI provider returned an empty response.", 502, "EMPTY_AI_RESPONSE");
-  const usage = parseUsage(payload.usage, fallbackInput, estimateTokens(reply));
-  return { reply: reply.trim(), ...usage };
-}
-
 async function callProvider(
   provider: AiProvider,
   modelId: string,
@@ -292,7 +278,10 @@ async function callProvider(
       };
       // Newer OpenAI models (gpt-5/6, o-series) reject max_tokens and a custom temperature; older / compatible APIs need them.
       const modern = provider.kind === "OPENAI" && /^(gpt-[5-9]|o[1-9]|chatgpt)/i.test(modelId.trim());
-      if (modern) body.max_completion_tokens = maxOutputTokens;
+      if (modern || isGroqGptOss(provider.kind, modelId)) {
+        body.max_completion_tokens = maxOutputTokens;
+        if (isOpenAiReasoningModel(provider.kind, modelId) || isGroqGptOss(provider.kind, modelId)) body.reasoning_effort = "low";
+      }
       else { body.max_tokens = maxOutputTokens; body.temperature = 0.4; }
     }
 
@@ -301,21 +290,23 @@ async function callProvider(
     for (let attempt = 0; attempt < 2 && response.status === 400; attempt++) {
       let detail = "";
       try { detail = await response.text(); } catch { /* ignore */ }
-      console.warn(`[AI] ${provider.kind} model "${modelId}" returned HTTP 400: ${detail.slice(0, 500)}`);
+      console.warn(`[AI] ${provider.kind} model "${modelId}" returned HTTP 400`);
       const lower = detail.toLowerCase();
       let changed = false;
       if (lower.includes("max_completion_tokens") && "max_tokens" in body) { body.max_completion_tokens = body.max_tokens; delete body.max_tokens; changed = true; }
       else if (lower.includes("max_tokens") && "max_completion_tokens" in body) { body.max_tokens = body.max_completion_tokens; delete body.max_completion_tokens; changed = true; }
       if (lower.includes("temperature") && "temperature" in body) { delete body.temperature; changed = true; }
-      if ((lower.includes("image") || lower.includes("vision")) && messages.some((m) => m.image)) {
-        body.messages = [{ role: "system", content: systemPrompt }, ...messages.map((m) => ({ role: m.role, content: m.content }))]; changed = true;
+      if (lower.includes("reasoning_effort") && "reasoning_effort" in body) { delete body.reasoning_effort; changed = true; }
+      // Do not silently remove a chart image and return analysis of a different input.
+      if ((lower.includes("image") || lower.includes("vision")) && messages.some((m) => m.image) && !changed) {
+        throw httpError("The selected AI model could not process the chart image. Ask Admin to check image support for this model.", 502, "AI_IMAGE_UNSUPPORTED");
       }
       if (!changed) break;
       response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal });
     }
     if (!response.ok) {
       const status = response.status;
-      if (status >= 400 && status !== 400) { try { console.warn(`[AI] ${provider.kind} model "${modelId}" returned HTTP ${status}: ${(await response.clone().text()).slice(0, 400)}`); } catch { /* ignore */ } }
+      if (status !== 400) console.warn(`[AI] ${provider.kind} model "${modelId}" returned HTTP ${status}`);
       const code = status === 401 || status === 403 ? "AI_PROVIDER_AUTH" : status === 429 ? "AI_PROVIDER_RATE_LIMIT" : "AI_PROVIDER_ERROR";
       throw httpError(
         status === 401 || status === 403 ? "The AI provider rejected its credentials or model access." :
@@ -325,29 +316,28 @@ async function callProvider(
         code
       );
     }
-    const payload = await response.json() as Record<string, unknown>;
-    if (provider.kind === "ANTHROPIC") {
-      const content = Array.isArray(payload.content) ? payload.content : [];
-      const reply = content.map((part) => part && typeof part === "object" ? String((part as Record<string, unknown>).text ?? "") : "").join("").trim();
-      if (!reply) throw httpError("The AI provider returned an empty response.", 502, "EMPTY_AI_RESPONSE");
-      return { reply, ...parseUsage(payload.usage, fallbackInput, estimateTokens(reply)) };
+    let payload: unknown;
+    try { payload = await response.json(); }
+    catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw error;
+      throw httpError("The AI provider returned an invalid response. Please contact support if this continues.", 502, "AI_INVALID_RESPONSE");
     }
-    if (provider.kind === "GOOGLE") {
-      const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
-      const candidate = (candidates[0] && typeof candidates[0] === "object" ? candidates[0] : {}) as Record<string, unknown>;
-      const content = (candidate.content && typeof candidate.content === "object" ? candidate.content : {}) as Record<string, unknown>;
-      const parts = Array.isArray(content.parts) ? content.parts : [];
-      const reply = parts.map((part) => part && typeof part === "object" ? String((part as Record<string, unknown>).text ?? "") : "").join("").trim();
-      if (!reply) throw httpError("The AI provider returned an empty response.", 502, "EMPTY_AI_RESPONSE");
-      return { reply, ...parseUsage(payload.usageMetadata, fallbackInput, estimateTokens(reply)) };
+    const parsed = inspectProviderResponse(provider.kind, payload);
+    const usage = parseUsage(parsed.usage, fallbackInput, parsed.reply ? estimateTokens(parsed.reply) : 0);
+    if (!parsed.reply) {
+      console.warn(`[AI] ${provider.kind} model "${modelId}": no visible answer; status=${parsed.status}; outputLimit=${maxOutputTokens}; outputTokens=${usage.outputTokens}`);
+      const failures = {
+        output_limit: ["The selected AI model reached its output-token limit before producing an answer. Ask Admin to increase the module output limit or select a model with a smaller reasoning budget.", "AI_OUTPUT_LIMIT"],
+        blocked: ["The AI provider could not answer this request. Try rephrasing your question.", "AI_RESPONSE_BLOCKED"],
+        tool_only: ["The selected AI model returned a tool request instead of a text answer. Ask Admin to check the model configuration.", "AI_TOOL_RESPONSE"],
+        provider_error: ["The AI provider reported an error. Please try again or contact support.", "AI_PROVIDER_ERROR"],
+        completed: ["The AI service did not produce a text answer. Please try again or contact support.", "EMPTY_AI_RESPONSE"],
+        unknown: ["The AI service did not produce a text answer. Please try again or contact support.", "EMPTY_AI_RESPONSE"]
+      };
+      const [message, code] = failures[parsed.status];
+      throw Object.assign(httpError(message, 502, code), { providerUsage: usage });
     }
-    if (provider.kind === "OLLAMA") {
-      const message = (payload.message && typeof payload.message === "object" ? payload.message : {}) as Record<string, unknown>;
-      const reply = String(message.content ?? "").trim();
-      if (!reply) throw httpError("The AI provider returned an empty response.", 502, "EMPTY_AI_RESPONSE");
-      return { reply, ...parseUsage(payload, fallbackInput, estimateTokens(reply)) };
-    }
-    return readOpenAiCompatible(payload, fallbackInput);
+    return { reply: parsed.reply, ...usage };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw httpError("The AI provider timed out. Try again or ask Admin to check the provider.", 504, "AI_PROVIDER_TIMEOUT");
@@ -613,12 +603,12 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const minuteStart = new Date(Date.now() - 60_000);
   const [userRequestsToday, userTokensToday, userTokensMonth, globalRequestsMinute, globalMonthCost, userMonthCost, purchasedTokensToday, purchasedTokensMonth, purchasedTokenBalance, walletAutoConversion] = await Promise.all([
-    prisma.aiUsageLog.count({ where: { userId, createdAt: { gte: dayStart } } }),
-    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: dayStart } }, _sum: { inputTokens: true, outputTokens: true } }),
-    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true } }),
+    prisma.aiUsageLog.count({ where: { userId, succeeded: true, createdAt: { gte: dayStart } } }),
+    prisma.aiUsageLog.aggregate({ where: { userId, succeeded: true, createdAt: { gte: dayStart } }, _sum: { inputTokens: true, outputTokens: true } }),
+    prisma.aiUsageLog.aggregate({ where: { userId, succeeded: true, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true } }),
     prisma.aiUsageLog.count({ where: { createdAt: { gte: minuteStart } } }),
     prisma.aiUsageLog.aggregate({ where: { createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } }),
-    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } }),
+    prisma.aiUsageLog.aggregate({ where: { userId, succeeded: true, createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } }),
     getPurchasedAiTokenUsage(userId, dayStart),
     getPurchasedAiTokenUsage(userId, monthStart),
     getPurchasedAiTokenBalance(userId),
@@ -645,7 +635,8 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
   const availableExtraTokens = purchasedTokenBalance + autoConvertibleTokens;
   const availableTokenBudget = hasPlanTokenCap ? remainingPlanTokens + availableExtraTokens : Number.POSITIVE_INFINITY;
   const remainingContextTokens = selectedModel.contextTokens > 0 ? selectedModel.contextTokens - estimatedInputTokens : selectedModel.maxOutputTokens;
-  const outputTokenLimit = Math.min(policy.outputLimit, selectedModel.maxOutputTokens, availableTokenBudget - estimatedInputTokens, remainingContextTokens);
+  const requestedOutputLimit = route ? policy.outputLimit : defaultReasoningHeadroom(selectedModel.provider.kind, selectedModel.modelId, policy.outputLimit);
+  const outputTokenLimit = Math.min(requestedOutputLimit, selectedModel.maxOutputTokens, availableTokenBudget - estimatedInputTokens, remainingContextTokens);
   if (outputTokenLimit < 1) {
     const limitMessage = walletAutoConversion.enabled
       ? "Your subscription AI token allowance is used. Add wallet credits or wait for your plan allowance to reset; eligible wallet credits convert automatically into AI tokens."
@@ -746,7 +737,11 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
       }
     };
   } catch (error) {
-    const candidate = error as { status?: number; code?: string; message?: string };
+    const candidate = error as { status?: number; code?: string; message?: string; providerUsage?: ReturnType<typeof parseUsage> };
+    if (!metered && candidate.providerUsage) {
+      const usage = candidate.providerUsage;
+      metered = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, tokenSource: usage.tokenSource, ...price(provider.kind, usage, projectedInputCost, projectedOutputCost) };
+    }
     await writeUsage({
       ...details,
       userId,

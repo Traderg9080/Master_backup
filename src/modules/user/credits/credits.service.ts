@@ -84,10 +84,10 @@ export async function getMyCreditsOverview(userId: string) {
   const dayStart = startOfUtcDay();
   const monthStart = startOfUtcMonth();
   const [dailyRequests, dailyTokens, monthlyTokens, monthlyCost, allTimeRequests, successfulRequests, failedRequests, transactions, aiRequestCreditCost, dailyLimit, tokenWallet, extraTokensUsedToday] = await Promise.all([
-    prisma.aiUsageLog.count({ where: { userId, createdAt: { gte: dayStart } } }),
-    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: dayStart } }, _sum: { inputTokens: true, outputTokens: true } }),
-    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true } }),
-    prisma.aiUsageLog.aggregate({ where: { userId, createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } }),
+    prisma.aiUsageLog.count({ where: { userId, succeeded: true, createdAt: { gte: dayStart } } }),
+    prisma.aiUsageLog.aggregate({ where: { userId, succeeded: true, createdAt: { gte: dayStart } }, _sum: { inputTokens: true, outputTokens: true } }),
+    prisma.aiUsageLog.aggregate({ where: { userId, succeeded: true, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true } }),
+    prisma.aiUsageLog.aggregate({ where: { userId, succeeded: true, createdAt: { gte: monthStart } }, _sum: { estimatedCostUsd: true } }),
     prisma.aiUsageLog.count({ where: { userId } }),
     prisma.aiUsageLog.count({ where: { userId, succeeded: true } }),
     prisma.aiUsageLog.count({ where: { userId, succeeded: false } }),
@@ -155,7 +155,7 @@ export async function getMyCreditsOverview(userId: string) {
         outputTokens: dailyTokens._sum.outputTokens ?? 0
       },
       monthly: {
-        requests: await prisma.aiUsageLog.count({ where: { userId, createdAt: { gte: monthStart } } }),
+        requests: await prisma.aiUsageLog.count({ where: { userId, succeeded: true, createdAt: { gte: monthStart } } }),
         inputTokens: monthlyTokens._sum.inputTokens ?? 0,
         outputTokens: monthlyTokens._sum.outputTokens ?? 0,
         estimatedCostUsd: monthlyCost._sum.estimatedCostUsd ?? 0

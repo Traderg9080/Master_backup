@@ -127,7 +127,7 @@ export async function getMySubscriptionAccess(userId: string) {
       }
     }),
     prisma.aiLimits.findUnique({ where: { id: "default" } }),
-    prisma.aiUsageLog.count({ where: { userId, createdAt: { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) } } })
+    prisma.aiUsageLog.count({ where: { userId, succeeded: true, createdAt: { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) } } })
   ]);
 
   const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
