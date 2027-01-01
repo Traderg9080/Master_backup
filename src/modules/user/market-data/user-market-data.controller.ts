@@ -1,3 +1,4 @@
+import { checkCandles } from "../ai/signal-evidence";
 import { USER_VISIBLE_MARKETS } from "./market-types";
 import type { Request, Response } from "express";
 import { z } from "zod";
@@ -105,6 +106,23 @@ export async function getLiveChartController(req: Request, res: Response): Promi
   if (!instrumentId || instrumentId.length > 191) { res.status(400).json({ success: false, message: "Invalid instrumentId." }); return; }
   const range = typeof req.query.range === "string" ? req.query.range : "24h";
   const timeframe = typeof req.query.timeframe === "string" && ["1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W"].includes(req.query.timeframe) ? req.query.timeframe : undefined;
+  if (req.query.preview==="signal" && timeframe) {
+    res.setHeader("Cache-Control","private, no-store");
+    const chart=await getLiveChart(userId,instrumentId,"24h",undefined,timeframe);
+    const evidence=checkCandles(chart,{instrumentId,timeframe},Date.now(),true);
+    const bars=evidence.candles;
+    const last=bars[bars.length-1];
+    const previous=bars.slice(-21,-1);
+    const high=previous.length ? Math.max(...previous.map(b=>b.high)) : last.high;
+    const low=previous.length ? Math.min(...previous.map(b=>b.low)) : last.low;
+    const state=previous.length<20 ? "Building 20-bar range" : last.close>high ? "Close above prior range" :
+      last.close<low ? "Close below prior range" : "Inside prior range";
+    res.json({success:true,data:{instrumentId,timeframe,source:evidence.source,count:bars.length,
+      ready:evidence.verified,last,high,low,prior:previous.length,state,
+      body:last.close>last.open?"Bullish candle":last.close<last.open?"Bearish candle":"Flat candle",
+      checkedAt:new Date().toISOString()}});
+    return;
+  }
   res.json({ success: true, data: await getLiveChart(userId, instrumentId, range, typeof req.query.currency === "string" ? req.query.currency : undefined, timeframe) });
 }
 

@@ -1,6 +1,7 @@
 import type { MarketDataProvider, MarketInstrument } from "@prisma/client";
 import { prisma } from "../../../lib/prisma";
 import { decryptMarketApiKey } from "./market-data.crypto.service";
+import { commodityVendor, commodityQuote } from "./market-data.commodities";
 import { isSingleCandidate, resolveSingleAssetCode } from "./market-data.symbol";
 
 type PriceResult = {
@@ -116,9 +117,9 @@ async function fetchJson(url: URL, timeoutMs = 20_000): Promise<unknown> {
 
 async function updateInstrumentPrice(
   instrument: MarketInstrument,
-  values: { lastPrice: number; bid?: number | null; ask?: number | null }
+  values: { lastPrice: number; bid?: number | null; ask?: number | null },
+  sampledAt = new Date()
 ): Promise<void> {
-  const sampledAt = new Date();
   await prisma.$transaction([
     prisma.marketInstrument.update({
       where: { id: instrument.id },
@@ -417,8 +418,27 @@ async function syncTwelveData(provider: MarketDataProvider, instruments: MarketI
   return result;
 }
 
+async function syncCommodity(provider:MarketDataProvider, item:MarketInstrument):Promise<PriceResult> {
+  const info={instrumentId:item.id,symbol:item.symbol};
+  try {
+    if (item.market!=="COMMODITIES") throw new Error("This provider only supports Commodities.");
+    const q=await commodityQuote(provider,item.symbol);
+    const latest=item.priceUpdatedAt?.getTime() ?? 0;
+    if (latest>q.at.getTime()) throw new Error(q.source+" returned an older observation. Last price retained.");
+    if(latest!==q.at.getTime() || item.lastPrice!==q.price)
+      await updateInstrumentPrice(item,{lastPrice:q.price,bid:null,ask:null},q.at);
+    return {...info,ok:true,price:q.price,message:q.source+" · "+q.at.toISOString()};
+  } catch(e) { return {...info,ok:false,message:e instanceof Error?e.message:"Price unavailable."}; }
+}
+
 async function syncProviderGroup(provider: MarketDataProvider, instruments: MarketInstrument[]): Promise<ProviderPriceGroupResult> {
   const vendor = normalizedVendor(provider.vendor);
+  if (commodityVendor(provider)) {
+    const results:PriceResult[]=[];
+    for (const item of instruments) results.push(await syncCommodity(provider,item));
+    const updated=results.filter(r=>r.ok).length;
+    return {providerId:provider.id,providerName:provider.name,updated,failed:results.length-updated,results};
+  }
   if (vendor.includes("binance")) {
     const valid = instruments.filter(i => i.market === "CRYPTO");
     const group = await syncBinance(provider, valid);
@@ -428,7 +448,26 @@ async function syncProviderGroup(provider: MarketDataProvider, instruments: Mark
     }
     return group;
   }
-  if (vendor.includes("twelvedata")) return syncTwelveData(provider, instruments);
+  if (vendor.includes("twelvedata")) {
+    const result=await syncTwelveData(provider,instruments);
+    const candidates=result.results.filter(r=>!r.ok && ["XAG/USD","XAU/USD"].includes(r.symbol)
+      && /not available with your plan|not included in your plan/i.test(r.message)
+      && instruments.some(i=>i.id===r.instrumentId && i.market==="COMMODITIES"));
+    if(candidates.length) {
+      const backup=await prisma.marketDataProvider.findFirst({
+        where:{enabled:true,category:"PRICES",vendor:"GOLD_API"},orderBy:{priority:"asc"}
+      }).catch(()=>null);
+      if(backup) for(const r of candidates) {
+        const item=instruments.find(i=>i.id===r.instrumentId)!;
+        const alt=await syncCommodity(backup,item);
+        if(alt.ok) {
+          Object.assign(r,alt,{message:"Gold API fallback · "+alt.message});
+          result.failed--;result.updated++;
+        } else r.message+=" Gold API fallback failed. "+alt.message;
+      }
+    }
+    return result;
+  }
   throw new Error(`${provider.vendor} does not have a price-sync adapter yet. Configure Binance Spot for Crypto or Twelve Data for Forex.`);
 }
 
@@ -507,7 +546,8 @@ async function runPriceSync(): Promise<MarketPriceSyncResult> {
         where: { id: provider.id },
         data: { lastSyncAt: group.updated ? new Date() : undefined, lastError: providerError }
       });
-      providerMessages.push(`${provider.name}: ${group.updated} updated, ${group.failed} failed`);
+      const fallback=group.results.filter(r=>r.ok && r.message.startsWith("Gold API fallback")).map(r=>r.symbol);
+      providerMessages.push(`${provider.name}: ${group.updated} updated, ${group.failed} failed`+(fallback.length?" · Gold API fallback "+fallback.join(", "):""));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown provider sync error.";
       failed += providerInstruments.length;

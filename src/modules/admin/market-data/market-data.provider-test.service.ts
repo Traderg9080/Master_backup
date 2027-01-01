@@ -1,3 +1,4 @@
+import { commodityQuote, commodityVendor } from "./market-data.commodities";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { MarketDataProvider } from "@prisma/client";
@@ -157,6 +158,16 @@ export async function testMarketProvider(provider: MarketDataProvider): Promise<
   latencyMs?: number;
 }> {
   const started = Date.now();
+  const feed=commodityVendor(provider);
+  if(feed) {
+    try {
+      const symbol=feed==="eiadaily"?"WTI/USD":"XAG/USD";
+      const q=await commodityQuote(provider,symbol,true);
+      return {ok:true,message:q.source+" · "+symbol+" · "+q.price+" · "+q.at.toISOString(),latencyMs:Date.now()-started};
+    } catch(e) {
+      return {ok:false,message:e instanceof Error?e.message:"Provider test failed.",latencyMs:Date.now()-started};
+    }
+  }
 
   if (!provider.baseUrl.trim()) {
     return { ok: false, message: "Set a base API URL before testing this provider." };

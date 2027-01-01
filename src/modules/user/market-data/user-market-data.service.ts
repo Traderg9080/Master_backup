@@ -38,7 +38,7 @@ export async function searchUserMarketInstruments(input: { q?: string; market?: 
   return instruments.map((item) => {
     const updatedAt = item.priceUpdatedAt?.getTime() ?? null;
     const freshnessWindow = Math.max(30, item.refreshSeconds || item.provider?.refreshSeconds || 60) * 2_000;
-    const freshness = item.lastPrice == null ? "NO_DATA" : updatedAt !== null && now - updatedAt <= freshnessWindow ? "FRESH" : "STALE";
+    const freshness = item.lastPrice == null ? "NO_DATA" : item.provider?.vendor !== "EIA_DAILY" && updatedAt !== null && now - updatedAt <= freshnessWindow ? "FRESH" : "STALE";
     return { ...item, ...marketDisplay(item), freshness };
   });
 }
@@ -74,7 +74,7 @@ export async function getUserMarketOverview() {
   const mappedInstruments = instruments.map((item) => {
     const refreshedAt = item.priceUpdatedAt?.getTime() ?? null;
     const freshnessWindow = Math.max(30, item.refreshSeconds || item.provider?.refreshSeconds || 60) * 2_000;
-    const freshness = item.lastPrice == null ? "NO_DATA" : refreshedAt !== null && now - refreshedAt <= freshnessWindow ? "FRESH" : "STALE";
+    const freshness = item.lastPrice == null ? "NO_DATA" : item.provider?.vendor !== "EIA_DAILY" && refreshedAt !== null && now - refreshedAt <= freshnessWindow ? "FRESH" : "STALE";
     return { ...item, ...marketDisplay(item), freshness };
   });
   const timestamps = instruments.map((item) => item.priceUpdatedAt).filter((value): value is Date => value instanceof Date);
@@ -524,12 +524,16 @@ async function fetchProviderCandles(item: any, range: string, timeframe?: string
     url.searchParams.set("timezone", "UTC");
     url.searchParams.set("apikey", decryptMarketApiKey(provider.apiKeyCiphertext));
     const payload = await httpJson(url);
+    if (signalCfg && ((payload?.meta?.interval && payload.meta.interval !== cfg.twelve) ||
+        (payload?.meta?.symbol && String(payload.meta.symbol).toUpperCase() !== pair.toUpperCase().split(":")[0]))) {
+      throw new Error("Provider symbol or interval mismatch.");
+    }
     const values: any[] = Array.isArray(payload?.values) ? payload.values : [];
     const points = values.reverse().map((v) => ({
-      time: new Date(String(v.datetime).replace(" ", "T") + "Z"),
+      time: new Date(String(v.datetime).replace(" ", "T") + (String(v.datetime).length === 10 ? "T00:00:00Z" : "Z")),
       open: Number(v.open), high: Number(v.high), low: Number(v.low), close: Number(v.close)
     })).filter((c) => Number.isFinite(c.time.getTime()) && Number.isFinite(c.open) && Number.isFinite(c.high) && Number.isFinite(c.low) && Number.isFinite(c.close) && c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0 && c.high >= c.low);
-    if (points.length > 1) return { points, source: "TWELVEDATA" };
+    if (points.length >= (signalCfg ? 1 : 2)) return { points, source: "TWELVEDATA" };
     throw new Error("Twelve Data returned no candles");
   } catch (error) {
     if (item.market !== "FOREX") throw error;
@@ -729,7 +733,10 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
   }
   if (!item) throw Object.assign(new Error("Instrument not found."), { status: 404 });
 
-  const key = `${isCustom ? `user:${userId}` : "shared"}:${instrumentId}:${r}:${requestedTimeframe ?? "range-default"}:${target ?? "native"}`;
+  const metal = item.provider?.vendor === "GOLD_API" && /^(XAU|XAG)\/USD$/.test(item.symbol);
+  // An enabled quote provider does not necessarily have candle history.
+  const historyProvider = metal && requestedTimeframe ? await twelveProviderFx() : item.provider;
+  const key = `${item.market}:${item.symbol}:${item.provider?.id}:${historyProvider?.id}:${isCustom ? `user:${userId}` : "shared"}:${instrumentId}:${r}:${requestedTimeframe ?? "range-default"}:${target ?? "native"}`;
   const cached = chartCache.get(key);
   if (cached && Date.now() - cached.at < cached.ttl) return cached.data;
   const pending = chartInFlight.get(key);
@@ -738,13 +745,15 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
   const task = (async () => {
     let candles: { points: Candle[]; source: string } | null = null;
     let providerError = "";
-    const providerKey = String(item.provider?.id ?? item.provider?.vendor ?? item.market);
+    const providerKey = String(historyProvider?.id ?? item.provider?.vendor ?? item.market);
     const cooldownUntil = providerCooldownUntil.get(providerKey) ?? 0;
-    if (Date.now() < cooldownUntil) {
+    if (item.provider?.vendor==="EIA_DAILY" || (item.provider?.vendor==="GOLD_API" && (!historyProvider || historyProvider.vendor==="GOLD_API"))) {
+      providerError=item.provider.vendor==="EIA_DAILY" ? "EIA daily spot observations only. No intraday candles." : "Gold API quotes only. Enable Twelve Data with a key for candle history.";
+    } else if (Date.now() < cooldownUntil) {
       providerError = "The market-data provider is cooling down after a rate limit. Showing the last available history where possible.";
     } else {
       try {
-        candles = await fetchProviderCandles(item, r, requestedTimeframe);
+        candles = await fetchProviderCandles({ ...item, provider: historyProvider }, r, requestedTimeframe);
         if (!candles) providerError = "No live-candle provider (API key) is configured for this instrument.";
       } catch (error) {
         if (isProviderRateLimit(error)) {
@@ -756,7 +765,7 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
         }
       }
     }
-    const ok = Boolean(candles && candles.points.length > 1);
+    const ok = Boolean(candles && candles.points.length >= (requestedTimeframe ? 1 : 2));
     let data: any;
     if (ok && candles) {
       const unit = priceUnitOf(item);
@@ -782,7 +791,7 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
         ...stored, source: "STORED", providerError, currency: priceUnitOf(item), stale: true,
         instrumentId, instrumentSymbol: item.symbol, instrumentName: item.name, market: item.market,
         requestedTimeframe: requestedTimeframe ?? storedTimeframe,
-        actualTimeframe: storedTimeframe,
+        actualTimeframe: item.provider?.vendor==="EIA_DAILY" ? "1D" : storedTimeframe,
         fetchedAt: new Date().toISOString()
       };
     }
@@ -995,7 +1004,7 @@ export async function getUserLiveTicker(userId: string, currency?: string) {
     const percentChange = last != null && first != null && first !== 0 && pts.length > 1 ? ((last - first) / first) * 100 : null;
     const windowMs = Math.max(30, item.refreshSeconds || item.provider?.refreshSeconds || 60) * 2_000;
     const updated = item.priceUpdatedAt ? new Date(item.priceUpdatedAt).getTime() : null;
-    const freshness: "FRESH" | "STALE" | "NO_DATA" = last == null ? "NO_DATA" : updated !== null && now - updated <= (isCustom ? 120_000 : windowMs) ? "FRESH" : "STALE";
+    const freshness: "FRESH" | "STALE" | "NO_DATA" = last == null ? "NO_DATA" : item.provider?.vendor !== "EIA_DAILY" && updated !== null && now - updated <= (isCustom ? 120_000 : windowMs) ? "FRESH" : "STALE";
     const display = marketDisplay(item);
     return {
       id: item.id as string, symbol: item.symbol as string, name: item.name as string, market: item.market as UserMarket,

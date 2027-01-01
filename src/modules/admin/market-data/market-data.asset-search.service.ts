@@ -1,3 +1,4 @@
+import { commodityCatalog, commodityVendor } from "./market-data.commodities";
 import type { MarketDataProvider } from "@prisma/client";
 import { prisma } from "../../../lib/prisma";
 import { decryptMarketApiKey } from "./market-data.crypto.service";
@@ -222,7 +223,10 @@ async function loadCatalog(provider: MarketDataProvider, market: AssetMarket, qu
 
   const vendor = vendorOf(provider);
   let entries: CatalogEntry[];
-  if (vendor.includes("binance")) {
+  if (commodityVendor(provider)) {
+    if (market!=="COMMODITIES") throw apiError("Select Commodities for this provider.",400);
+    entries=commodityCatalog(vendor);
+  } else if (vendor.includes("binance")) {
     if (market !== "CRYPTO") throw apiError("Binance Spot only supplies Crypto pairs. Set Asset market to CRYPTO.", 400);
     entries = await binanceCatalog(provider);
   } else if (vendor.includes("twelvedata")) {

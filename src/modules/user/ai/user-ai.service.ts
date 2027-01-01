@@ -1,3 +1,5 @@
+import { checkCandles, freshQuote } from "./signal-evidence";
+import { commodityQuote } from "../../admin/market-data/market-data.commodities";
 import { inspectProviderResponse, isOpenAiReasoningModel, isGroqGptOss, defaultReasoningHeadroom } from "./provider-response";
 import { family, instructions, limits, needsMarket, historyWindow, parseUsage, price } from "./module-policy";
 import type { AiProvider, AiProviderKind } from "@prisma/client";
@@ -45,7 +47,7 @@ function inferMode(message: string): AiMode {
 async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
 }
-async function buildLiveAiContext(userId: string, newsNeeded:boolean, calendarNeeded:boolean) {
+async function buildLiveAiContext(userId: string, newsNeeded:boolean, calendarNeeded:boolean, signalId?:string) {
   const now = Date.now();
   const [ticker, news, calendar] = await Promise.all([
     withTimeout(getUserLiveTicker(userId, "USD"), 9_000),
@@ -56,7 +58,7 @@ async function buildLiveAiContext(userId: string, newsNeeded:boolean, calendarNe
   return {
     market: {
       fetchedAt, source: "Live provider feeds (Binance / Twelve Data / Yahoo Finance), prices in each instrument's own unit",
-      instruments: (ticker?.items ?? []).slice(0, 30).map((i: any) => ({ symbol: i.symbol, name: i.name, market: i.market, price: i.lastPrice, unit: i.priceUnit, change24hPercent: i.percentChange24h == null ? null : Number(Number(i.percentChange24h).toFixed(3)), freshness: i.freshness, priceUpdatedAt: i.priceUpdatedAt ?? null })),
+      instruments: (ticker?.items ?? []).filter(i=>!signalId || i.id===signalId).slice(0, 30).map((i: any) => ({ symbol: i.symbol, name: i.name, market: i.market, price: i.lastPrice, unit: i.priceUnit, change24hPercent: i.percentChange24h == null ? null : Number(Number(i.percentChange24h).toFixed(3)), freshness: i.freshness, priceUpdatedAt: i.priceUpdatedAt ?? null })),
       available: Boolean(ticker)
     },
     news: {
@@ -70,72 +72,14 @@ async function buildLiveAiContext(userId: string, newsNeeded:boolean, calendarNe
   };
 }
 
-const SIGNAL_TIMEFRAME_MS: Record<string, number> = {
-  "1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
-  "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000, "1W": 604_800_000
-};
-
 async function loadSignalCandleEvidence(userId: string, setup: NonNullable<UserAiChatInput["signalSetup"]>) {
   let chart: any;
   try {
     chart = await getLiveChart(userId, setup.instrumentId, "24h", undefined, setup.timeframe);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "The market-data service could not fetch this instrument.";
-    return {
-      instrumentId: setup.instrumentId, symbol: null, name: null, market: null,
-      requestedTimeframe: setup.timeframe, actualTimeframe: null, source: "UNAVAILABLE",
-      stale: true, fetchedAt: null, lastCandleAt: null, candleCount: 0, medianCadenceMs: null,
-      verified: false, reason: `Matching ${setup.timeframe} candles could not be fetched: ${detail}`,
-      candles: []
-    };
+  } catch {
+    throw httpError("WAIT. Unable to load candles. Check the instrument and provider. No AI credits used.",422,"SIGNAL_DATA_UNAVAILABLE");
   }
-  const points = Array.isArray(chart.points) ? chart.points : [];
-  const expectedMs = SIGNAL_TIMEFRAME_MS[setup.timeframe];
-  const times = points.map((point: any) => new Date(point.time).getTime()).filter((value: number) => Number.isFinite(value)).sort((a: number, b: number) => a - b);
-  const recentTimes = times.slice(-40);
-  const deltas = recentTimes.slice(1).map((value: number, index: number) => value - recentTimes[index]).filter((value: number) => value > expectedMs * 0.5 && value < expectedMs * 1.8).sort((a: number, b: number) => a - b);
-  const medianCadence = deltas.length ? deltas[Math.floor(deltas.length / 2)] : null;
-  const cadenceMatches = medianCadence !== null && Math.abs(medianCadence - expectedMs) <= expectedMs * 0.2;
-  const lastCandleAt = times.length ? new Date(times[times.length - 1]).toISOString() : null;
-  const candleAgeMs = times.length ? Date.now() - times[times.length - 1] : Number.POSITIVE_INFINITY;
-  const source = String(chart.source ?? "UNKNOWN").toUpperCase();
-  const sourceIsLive = ["BINANCE", "BINANCE_DERIVED", "TWELVEDATA", "YAHOO"].includes(source) && !chart.stale;
-  const freshEnough = candleAgeMs >= -expectedMs && candleAgeMs <= Math.max(expectedMs * 4, 120_000);
-  const intervalMatches = chart.actualTimeframe === setup.timeframe && cadenceMatches;
-  const enoughCandles = points.length >= 40;
-  const verified = Boolean(sourceIsLive && intervalMatches && enoughCandles && freshEnough && chart.instrumentId === setup.instrumentId);
-  const reason = verified ? "Server-fetched candles match the selected instrument and timeframe." : [
-    chart.instrumentSymbol && `Resolved instrument: ${chart.instrumentSymbol}.`,
-    chart.actualTimeframe !== setup.timeframe && `Requested ${setup.timeframe}, but available candles are ${chart.actualTimeframe ?? "unknown interval"}.`,
-    !cadenceMatches && `Candle timestamp cadence does not verify ${setup.timeframe}.`,
-    !enoughCandles && `Only ${points.length} candles are available; at least 40 are required.`,
-    !sourceIsLive && `Candle source is ${source}${chart.stale ? " (stale)" : ""}.`,
-    !freshEnough && "The latest candle is outside the freshness window."
-  ].filter(Boolean).join(" ");
-  return {
-    instrumentId: setup.instrumentId,
-    symbol: chart.instrumentSymbol ?? null,
-    name: chart.instrumentName ?? null,
-    market: chart.market ?? null,
-    requestedTimeframe: setup.timeframe,
-    actualTimeframe: chart.actualTimeframe ?? null,
-    source,
-    stale: Boolean(chart.stale),
-    fetchedAt: chart.fetchedAt ?? null,
-    lastCandleAt,
-    candleCount: points.length,
-    medianCadenceMs: medianCadence,
-    verified,
-    reason,
-    // Send a compact, bounded sample only when source, symbol, freshness and cadence all match.
-    candles: verified ? points.slice(-120).map((point: any) => ({
-      time: new Date(point.time).toISOString(),
-      open: Number(Number(point.open).toPrecision(10)),
-      high: Number(Number(point.high).toPrecision(10)),
-      low: Number(Number(point.low).toPrecision(10)),
-      close: Number(Number(point.close).toPrecision(10))
-    })) : []
-  };
+  return checkCandles(chart,setup);
 }
 
 function httpError(message: string, status: number, code?: string, details?: unknown) {
@@ -517,17 +461,36 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
   const tool = isToolPrompt(input.message);
   const personal = needsPersonalization(mode, tool) && (mode!=="general" || /\b(my|profile|account|capital|preference|style|personal)\b/i.test(input.message));
   const needBase = personal || mode === "broker" || mode === "journal";
-  const needLive = needsMarket(input.message,mode,input.context);
+  const needLive = mode === "signal" || needsMarket(input.message,mode,input.context);
   const useMarket = needLive;
   const useNews = mode === "news" || mode === "brief" || mode === "chart" || mode === "signal" || (mode === "general" && needLive && /news|headline|catalyst/i.test(input.message));
   const useCalendar = mode === "calendar" || mode === "brief" || mode === "chart" || mode === "signal" || mode === "news";
   const emptyLive = { market: { fetchedAt: new Date().toISOString(), source: "not requested", instruments: [] as any[], available: false }, news: { fetchedAt: "", available: false, headlines: [] as any[] }, calendar: { fetchedAt: "", available: false, window: "", events: [] as any[] } };
   const [baseContext, live] = await Promise.all([
     needBase ? buildUserTradingContext(userId) : Promise.resolve(null),
-    needLive ? buildLiveAiContext(userId,useNews,useCalendar) : Promise.resolve(emptyLive as Awaited<ReturnType<typeof buildLiveAiContext>>)
+    needLive ? buildLiveAiContext(userId,useNews,useCalendar,signalCandleEvidence?.instrumentId) : Promise.resolve(emptyLive as Awaited<ReturnType<typeof buildLiveAiContext>>)
   ]);
   const tradingContext = (baseContext ?? {}) as any;
   const scoped = scopeLive(input.message+" "+input.context.slice(0,200), live, mode);
+  if (signalCandleEvidence) {
+    const {symbol,instrumentId,market}=signalCandleEvidence;
+    let quote = live.market.instruments.find(i=>i.symbol===symbol && i.market===market);
+    if (!freshQuote(quote) && market==="COMMODITIES" && /^(XAU|XAG)\/USD$/.test(symbol)) {
+      const row = await prisma.marketInstrument.findFirst({where:{id:instrumentId,enabled:true,symbol,
+        provider:{is:{enabled:true,vendor:"GOLD_API"}}},include:{provider:true}});
+      if (row?.provider) {
+        const tick=await commodityQuote(row.provider,symbol).catch(()=>null);
+        if (tick) {
+          quote={symbol,name:row.name,market,price:tick.price,unit:"USD",change24hPercent:null,freshness:"FRESH",priceUpdatedAt:tick.at};
+          scoped.market.source=tick.source;
+        }
+      }
+    }
+    if (!quote || !freshQuote(quote)) throw httpError(`WAIT · ${symbol}. Candles loaded but quote missing or stale. Sync prices and check market hours. No AI credits used.`,422,"SIGNAL_QUOTE_STALE");
+    scoped.market.instruments=[quote];
+    scoped.market.available=true;
+    scoped.market.scopedTo="Selected instrument ID";
+  }
   // Only the data this request needs is sent to the model (saves tokens and keeps answers on topic).
   const included: Record<string, unknown> = {};
   if (personal) { included.USER_PROFILE = tradingContext.userProfile; included.TRADER_PASSPORT = tradingContext.traderPassport; included.AI_PREFERENCES = tradingContext.aiPreferences; }
@@ -591,7 +554,7 @@ export async function generateUserText(userId: string, input: UserAiChatInput) {
   ].filter(Boolean).join("\n\n");
   const history: ChatMessage[] = historyWindow(input.history,policy.historyTurns).map((message) => ({ role: message.role, content: message.content }));
   const imageMatch = input.image ? /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(input.image) : null;
-  history.push({ role: "user", content: input.message + (input.context && !input.message.includes(input.context) ? "\nUnverified UI data: "+input.context : ""), ...(imageMatch ? { image: { mime: imageMatch[1], data: imageMatch[2] } } : {}) });
+  history.push({ role: "user", content: input.message + (mode !== "signal" && input.context && !input.message.includes(input.context) ? "\nUnverified UI data: "+input.context : ""), ...(imageMatch ? { image: { mime: imageMatch[1], data: imageMatch[2] } } : {}) });
   const estimateText = `${systemPrompt}\n${history.map((message) => message.content).join("\n")}${imageMatch ? " ".repeat(4000) : ""}`;
   const estimatedInputTokens = estimateTokens(estimateText);
   if (selectedModel.contextTokens > 0 && estimatedInputTokens >= selectedModel.contextTokens) {

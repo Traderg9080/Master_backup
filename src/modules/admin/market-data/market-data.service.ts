@@ -129,6 +129,8 @@ export async function getMarketDataConfig() {
 
 export async function saveProvider(input: ProviderInput, id: string | undefined, adminId: string) {
   const apiKey = input.apiKey?.trim();
+  if (input.vendor==="EIA_DAILY" && !apiKey && !id) throw apiError("Add your free EIA API key.",400);
+  if (input.vendor==="GOLD_API" && apiKey) throw apiError("Gold API uses no API key. Clear this field.",400);
   const encryptedKey = apiKey ? encryptMarketApiKey(apiKey) : undefined;
 
   return prisma.$transaction(async (tx) => {
@@ -195,8 +197,10 @@ export async function saveInstrument(input: InstrumentInput, id: string | undefi
       providerId: input.providerId,
       enabled: input.enabled,
       priceDecimals: input.priceDecimals,
-      refreshSeconds: input.refreshSeconds
-      // bid, ask and lastPrice are feed-owned and intentionally never written from admin input.
+      refreshSeconds: input.refreshSeconds,
+      ...(previous && !unchanged && input.market==="COMMODITIES"
+        ? {lastPrice:null,bid:null,ask:null,priceUpdatedAt:null} : {})
+      // Existing prices must not be relabeled when the price source changes.
     };
 
     const instrument = id
