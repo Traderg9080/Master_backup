@@ -1,3 +1,4 @@
+import { USER_VISIBLE_MARKETS } from "./market-types";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../../../lib/prisma";
@@ -6,7 +7,7 @@ import { getUserMarketOverview, getUserWatchlist, addUserWatchlist, removeUserWa
 const addSchema = z.object({ instrumentId: z.string().trim().min(1).max(191) });
 const searchSchema = z.object({
   q: z.string().trim().max(80).optional(),
-  market: z.enum(["FOREX", "CRYPTO"]).optional(),
+  market: z.enum(USER_VISIBLE_MARKETS).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional()
 });
 
@@ -59,7 +60,7 @@ export async function getInstrumentPriceHistoryController(req: Request, res: Res
   const instrument = await prisma.marketInstrument.findFirst({ where: {
     id: instrumentId,
     enabled: true,
-    market: { in: ["FOREX", "CRYPTO"] },
+    market: { in: [...USER_VISIBLE_MARKETS] },
     provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } }
   }, select: { id: true } });
   if (instrument) { res.json({ success: true, data: await getInstrumentPriceHistory(instrumentId, range) }); return; }

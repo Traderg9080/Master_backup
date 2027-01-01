@@ -1,3 +1,4 @@
+import { USER_VISIBLE_MARKETS } from "../market-data/market-types";
 import { prisma } from "../../../lib/prisma";
 import type { CreatePriceAlertInput } from "./price-alerts.validation";
 
@@ -59,7 +60,7 @@ export async function createUserPriceAlert(userId: string, input: CreatePriceAle
     where: {
       id: input.instrumentId,
       enabled: true,
-      market: { in: ["FOREX", "CRYPTO"] },
+      market: { in: [...USER_VISIBLE_MARKETS] },
       provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } }
     },
     select: { id: true, symbol: true, name: true }

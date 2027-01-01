@@ -2,14 +2,14 @@ import { prisma } from "../../../lib/prisma";
 import { syncMarketPrices } from "../../admin/market-data/market-data.price-sync.service";
 
 const WATCHLIST_TABLE = '"UserMarketWatchlist"';
-const USER_VISIBLE_MARKETS = ["FOREX", "CRYPTO"] as const;
+import { USER_VISIBLE_MARKETS, type UserMarket, supportsPairs, marketDisplay } from "./market-types";
 
 /**
  * User discovery is intentionally limited to instruments created/configured by Admin.
  * Users can search and save these instruments, but cannot create provider symbols or
  * bypass Admin provider/instrument enablement.
  */
-export async function searchUserMarketInstruments(input: { q?: string; market?: "FOREX" | "CRYPTO"; limit?: number }) {
+export async function searchUserMarketInstruments(input: { q?: string; market?: UserMarket; limit?: number }) {
   const q = input.q?.trim();
   const instruments = await prisma.marketInstrument.findMany({
     where: {
@@ -39,7 +39,7 @@ export async function searchUserMarketInstruments(input: { q?: string; market?: 
     const updatedAt = item.priceUpdatedAt?.getTime() ?? null;
     const freshnessWindow = Math.max(30, item.refreshSeconds || item.provider?.refreshSeconds || 60) * 2_000;
     const freshness = item.lastPrice == null ? "NO_DATA" : updatedAt !== null && now - updatedAt <= freshnessWindow ? "FRESH" : "STALE";
-    return { ...item, freshness };
+    return { ...item, ...marketDisplay(item), freshness };
   });
 }
 
@@ -49,7 +49,7 @@ export async function getUserMarketOverview() {
     prisma.marketInstrument.findMany({
       where: {
         enabled: true,
-        market: { in: ["FOREX", "CRYPTO"] },
+        market: { in: [...USER_VISIBLE_MARKETS] },
         provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } }
       },
       orderBy: [{ market: "asc" }, { symbol: "asc" }],
@@ -75,7 +75,7 @@ export async function getUserMarketOverview() {
     const refreshedAt = item.priceUpdatedAt?.getTime() ?? null;
     const freshnessWindow = Math.max(30, item.refreshSeconds || item.provider?.refreshSeconds || 60) * 2_000;
     const freshness = item.lastPrice == null ? "NO_DATA" : refreshedAt !== null && now - refreshedAt <= freshnessWindow ? "FRESH" : "STALE";
-    return { ...item, freshness };
+    return { ...item, ...marketDisplay(item), freshness };
   });
   const timestamps = instruments.map((item) => item.priceUpdatedAt).filter((value): value is Date => value instanceof Date);
   const latestPriceUpdate = timestamps.length ? new Date(Math.max(...timestamps.map((value) => value.getTime()))) : null;
@@ -100,7 +100,7 @@ export async function getUserWatchlist(userId: string) {
       userId,
       instrument: {
         enabled: true,
-        market: { in: ["FOREX", "CRYPTO"] },
+        market: { in: [...USER_VISIBLE_MARKETS] },
         provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } }
       }
     },
@@ -115,7 +115,7 @@ export async function getUserWatchlist(userId: string) {
       }
     }
   });
-  const adminItems = rows.map((row) => ({ ...row.instrument, isCustom: false }));
+  const adminItems = rows.map((row) => ({ ...row.instrument, ...marketDisplay(row.instrument), isCustom: false }));
   const customItems = await getUserCustomInstruments(userId);
   return [...adminItems, ...customItems];
 }
@@ -125,7 +125,7 @@ export async function addUserWatchlist(userId: string, instrumentId: string) {
     where: {
       id: instrumentId,
       enabled: true,
-      market: { in: ["FOREX", "CRYPTO"] },
+      market: { in: [...USER_VISIBLE_MARKETS] },
       provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } }
     },
     select: { id: true }
@@ -484,11 +484,15 @@ async function fetchYahooFxCandles(base: string, quote: string, range: string, t
   throw lastError instanceof Error ? lastError : new Error("Yahoo unavailable");
 }
 
+function twelveCrypto(item: any): boolean {
+  return item?.market === "CRYPTO" && String(item.provider?.vendor ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").includes("twelvedata");
+}
+
 async function fetchProviderCandles(item: any, range: string, timeframe?: string): Promise<{ points: Candle[]; source: string } | null> {
   const rangeCfg = RANGE_CFG[range] ?? RANGE_CFG["24h"];
   const signalCfg = timeframe ? SIGNAL_TIMEFRAME_CFG[timeframe] : undefined;
   const cfg = signalCfg ? { ...rangeCfg, binance: signalCfg.binance, twelve: signalCfg.twelve, count: signalCfg.count } : rangeCfg;
-  if (item.market === "CRYPTO") {
+  if (item.market === "CRYPTO" && !twelveCrypto(item)) {
     const sym = binanceSymbol(item);
     const invert = sym === "USDT_REF";
     const url = new URL("https://data-api.binance.vision/api/v3/klines");
@@ -502,15 +506,16 @@ async function fetchProviderCandles(item: any, range: string, timeframe?: string
       throw error;
     }
   }
-  // FOREX: Twelve Data
+  const exactTicker = !supportsPairs(item.market);
   const code = String(item.symbol).toUpperCase().replace(/\s+/g, "").replace(/-/g, "/");
   const single = !code.includes("/") && !item.quoteCurrency;
-  if (single && code.replace(/[^A-Z]/g, "") === "USD") return { points: flatCandles(1, cfg.hours), source: "FIXED" };
-  const pair = single ? `${code}/USD` : code.includes("/") ? code : `${item.baseCurrency}/${item.quoteCurrency}`;
+  if (!exactTicker && single && code.replace(/[^A-Z]/g, "") === "USD") return { points: flatCandles(1, cfg.hours), source: "FIXED" };
+  const pair = exactTicker ? String(item.symbol) : single ? `${code}/USD` : code.includes("/") ? code : `${item.baseCurrency}/${item.quoteCurrency}`;
   const provider = item.provider;
   const [yBase, yQuote] = pair.split("/");
   const viaYahoo = async () => ({ points: await fetchYahooFxCandles(yBase, yQuote, range, timeframe), source: "YAHOO" });
   const hasTwelve = provider?.apiKeyCiphertext && String(provider.vendor).toLowerCase().replace(/[^a-z0-9]/g, "").includes("twelvedata");
+  if (item.market !== "FOREX" && !hasTwelve) return null;
   if (!hasTwelve) { try { return await viaYahoo(); } catch { return null; } }
   try {
     const url = new URL("https://api.twelvedata.com/time_series");
@@ -527,6 +532,7 @@ async function fetchProviderCandles(item: any, range: string, timeframe?: string
     if (points.length > 1) return { points, source: "TWELVEDATA" };
     throw new Error("Twelve Data returned no candles");
   } catch (error) {
+    if (item.market !== "FOREX") throw error;
     try { return await viaYahoo(); } catch { throw error; }
   }
 }
@@ -713,7 +719,7 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
   // Resolve instrument ownership before looking in cache. Admin catalogue instruments
   // share one server cache across users; private user instruments remain owner-scoped.
   let item: any = await prisma.marketInstrument.findFirst({
-    where: { id: instrumentId, enabled: true, market: { in: ["FOREX", "CRYPTO"] }, provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } } },
+    where: { id: instrumentId, enabled: true, market: { in: [...USER_VISIBLE_MARKETS] }, provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } } },
     include: { provider: true }
   });
   let isCustom = false;
@@ -795,9 +801,9 @@ export async function getLiveChart(userId: string, instrumentId: string, range: 
 /** What the price is quoted in: pair ETH/USDT -> USDT; single crypto -> USDT (about 1 USD); single forex -> USD. */
 function priceUnitOf(item: any): string {
   const sym = String(item.symbol).toUpperCase().replace(/\s+/g, "");
-  if (sym.includes("/")) return sym.split("/")[1];
+  if (sym.includes("/") && (supportsPairs(item.market) || item.market === "COMMODITIES")) return sym.split("/")[1];
   if (item.quoteCurrency) return String(item.quoteCurrency).toUpperCase();
-  return item.market === "CRYPTO" ? "USDT" : "USD";
+  return item.market === "CRYPTO" && !twelveCrypto(item) ? "USDT" : "USD";
 }
 
 /** Splits an instrument into its asset codes: ETH/USDT -> [ETH, USDT]; EUR -> [EUR]. */
@@ -821,14 +827,14 @@ export async function getPairBreakdown(userId: string, instrumentId: string, ran
   if (cached && Date.now() - cached.at < cached.ttl) return cached.data;
 
   let item: any = await prisma.marketInstrument.findFirst({
-    where: { id: instrumentId, enabled: true, market: { in: ["FOREX", "CRYPTO"] }, provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } } },
+    where: { id: instrumentId, enabled: true, market: { in: [...USER_VISIBLE_MARKETS] }, provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } } },
     include: { provider: true }
   });
   if (!item) item = await prisma.userCustomMarketInstrument.findFirst({ where: { id: instrumentId, userId }, include: { provider: true } });
   if (!item) throw Object.assign(new Error("Instrument not found."), { status: 404 });
 
   const cfg = RANGE_CFG[r];
-  const assets = splitAssets(item);
+  const assets = supportsPairs(item.market) ? splitAssets(item) : [item.symbol];
   const pairParts = String(item.symbol).toUpperCase().replace(/\s+/g, "").split("/");
   const invertCandles = (pts: Candle[]): Candle[] => pts.map((c) => ({ time: c.time, open: 1 / c.open, high: 1 / c.low, low: 1 / c.high, close: 1 / c.close }));
 
@@ -865,7 +871,7 @@ export async function getPairBreakdown(userId: string, instrumentId: string, ran
     const previous = cached?.data?.legs?.find((l: any) => l.asset === asset);
     if (!(found.points.length > 1) && previous?.points?.length > 1) return { ...previous, stale: true, error: found.error };
     let points = found.points; let source = found.source;
-    let unit = item.market === "CRYPTO" && asset !== "USDT" && asset !== "USD" ? "USDT" : "USD";
+    let unit = !supportsPairs(item.market) ? priceUnitOf(item) : item.market === "CRYPTO" && !twelveCrypto(item) && asset !== "USDT" && asset !== "USD" ? "USDT" : "USD";
     if (target && points.length > 1 && normCode(unit) !== target) {
       try {
         const conv = await convertCandles(points, unit, target, r);
@@ -890,9 +896,9 @@ async function loadAdminTicker() {
   if (adminTickerCache && Date.now() - adminTickerCache.at < 8_000) return adminTickerCache;
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const admin = await prisma.marketInstrument.findMany({
-    where: { enabled: true, market: { in: ["FOREX", "CRYPTO"] }, provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } } },
+    where: { enabled: true, market: { in: [...USER_VISIBLE_MARKETS] }, provider: { is: { enabled: true, category: { in: ["PRICES", "MULTI"] } } } },
     orderBy: [{ market: "asc" }, { symbol: "asc" }],
-    select: { id: true, symbol: true, name: true, market: true, baseCurrency: true, quoteCurrency: true, lastPrice: true, priceUpdatedAt: true, refreshSeconds: true, provider: { select: { refreshSeconds: true } } }
+    select: { id: true, symbol: true, name: true, market: true, baseCurrency: true, quoteCurrency: true, lastPrice: true, priceUpdatedAt: true, refreshSeconds: true, provider: { select: { refreshSeconds: true, vendor: true } } }
   });
   const rows = admin.length ? await prisma.marketPriceHistory.findMany({
     where: { instrumentId: { in: admin.map((i) => i.id) }, sampledAt: { gte: since } },
@@ -990,11 +996,11 @@ export async function getUserLiveTicker(userId: string, currency?: string) {
     const windowMs = Math.max(30, item.refreshSeconds || item.provider?.refreshSeconds || 60) * 2_000;
     const updated = item.priceUpdatedAt ? new Date(item.priceUpdatedAt).getTime() : null;
     const freshness: "FRESH" | "STALE" | "NO_DATA" = last == null ? "NO_DATA" : updated !== null && now - updated <= (isCustom ? 120_000 : windowMs) ? "FRESH" : "STALE";
-    const isPair = String(item.symbol).includes("/") || Boolean(item.quoteCurrency);
+    const display = marketDisplay(item);
     return {
-      id: item.id as string, symbol: item.symbol as string, name: item.name as string, market: item.market as "FOREX" | "CRYPTO",
-      baseCurrency: item.baseCurrency ?? null, quoteCurrency: item.quoteCurrency ?? null,
-      kind: (isPair ? "PAIR" : "SINGLE") as "PAIR" | "SINGLE", isCustom, priceUnit: priceUnitOf(item),
+      id: item.id as string, symbol: item.symbol as string, name: item.name as string, market: item.market as UserMarket,
+      baseCurrency: display.baseCurrency ?? null, quoteCurrency: display.quoteCurrency ?? null,
+      kind: display.kind, selectionMode: display.selectionMode, isCustom, priceUnit: priceUnitOf(item),
       lastPrice: last as number | null, priceUpdatedAt: (item.priceUpdatedAt ?? null) as Date | null, freshness,
       percentChange24h: percentChange as number | null, spark: downsample(pts)
     };
@@ -1004,10 +1010,11 @@ export async function getUserLiveTicker(userId: string, currency?: string) {
     ...custom.map((i) => build(i, customSeries, true))
   ];
 
-  // Crypto: take price and 24h change directly from the Binance API on every refresh (real live data).
-  const cryptoSyms = items.filter((i) => i.market === "CRYPTO").map((i) => binanceSymbol(i)).filter((x) => x !== "FIXED" && x !== "USDT_REF");
+  const twelveIds = new Set(admin.filter(twelveCrypto).map(row => row.id));
+  // Only Binance instruments should receive Binance prices.
+  const cryptoSyms = items.filter((i) => i.market === "CRYPTO" && !twelveIds.has(i.id)).map((i) => binanceSymbol(i)).filter((x) => x !== "FIXED" && x !== "USDT_REF");
   const stats = cryptoSyms.length ? await fetchBinanceStats(cryptoSyms).catch(() => new Map<string, Stat>()) : new Map<string, Stat>();
-  for (const it of items.filter((i) => i.market === "CRYPTO")) {
+  for (const it of items.filter((i) => i.market === "CRYPTO" && !twelveIds.has(i.id))) {
     const sym = binanceSymbol(it);
     if (sym === "USDT_REF") {
       const st = await usdtUsdStat();
@@ -1022,7 +1029,7 @@ export async function getUserLiveTicker(userId: string, currency?: string) {
   const byId = new Map<string, any>([...admin, ...custom].map((i: any) => [i.id, i]));
   const all = Promise.all(items.map(async (it) => {
     const raw = byId.get(it.id);
-    if (!raw) return;
+    if (!raw || !supportsPairs(it.market) || twelveCrypto(raw)) return; // Keep the instrument’s own stored price series.
     const spark = await liveSpark(raw, target);
     if (spark && spark.length > 1) {
       it.spark = spark;
