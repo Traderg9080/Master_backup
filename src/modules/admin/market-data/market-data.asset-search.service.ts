@@ -2,6 +2,8 @@ import type { MarketDataProvider } from "@prisma/client";
 import { prisma } from "../../../lib/prisma";
 import { decryptMarketApiKey } from "./market-data.crypto.service";
 
+import { commodityFields } from "./market-data.symbol";
+
 export type AssetMarket = "FOREX" | "CRYPTO" | "STOCKS" | "INDICES" | "COMMODITIES" | "FUTURES";
 export type AssetSearchMode = "single" | "base" | "quote";
 
@@ -164,7 +166,7 @@ async function twelveDataList(
   return data.map(asRecord).filter((row): row is JsonRecord => row !== null);
 }
 
-async function twelveDataCatalog(provider: MarketDataProvider, market: AssetMarket): Promise<CatalogEntry[]> {
+async function twelveDataCatalog(provider: MarketDataProvider, market: AssetMarket, query: string): Promise<CatalogEntry[]> {
   if (market === "FOREX" || market === "CRYPTO") {
     const rows = await twelveDataList(provider, market === "FOREX" ? "/forex_pairs" : "/cryptocurrencies");
     const entries: CatalogEntry[] = [];
@@ -173,8 +175,8 @@ async function twelveDataCatalog(provider: MarketDataProvider, market: AssetMark
       const symbol = str(row.symbol).toUpperCase();
       let baseAsset = str(row.currency_base).toUpperCase();
       let quoteAsset = str(row.currency_quote).toUpperCase();
-      if ((!baseAsset || !quoteAsset) && symbol.includes("/")) [baseAsset, quoteAsset] = symbol.split("/");
-      if (!symbol || !baseAsset || !quoteAsset || seen.has(symbol)) continue;
+      if (symbol.includes("/")) [baseAsset, quoteAsset] = symbol.split("/");
+      if (!symbol || !/^[A-Z0-9]{1,16}$/.test(baseAsset) || !/^[A-Z0-9]{1,16}$/.test(quoteAsset) || seen.has(symbol)) continue;
       seen.add(symbol);
       entries.push({
         symbol,
@@ -186,27 +188,35 @@ async function twelveDataCatalog(provider: MarketDataProvider, market: AssetMark
     return entries;
   }
 
-  const path = market === "STOCKS" ? "/stocks" : market === "INDICES" ? "/indices" : market === "COMMODITIES" ? "/commodities" : "/futures";
-  const rows = await twelveDataList(provider, path);
+  const path = market === "STOCKS" ? "/stocks" : market === "INDICES" ? "/indices" : market === "COMMODITIES" ? "/commodities" : "/symbol_search";
+  const rows = market === "FUTURES"
+    ? (await twelveDataList(provider, path, {symbol: query, outputsize: "50"}))
+        .filter(row => /\bfutures?\b/i.test(str(row.instrument_type) || str(row.type)))
+    : await twelveDataList(provider, path);
+  if (market === "FUTURES" && !rows.length) return [];
+  if (!rows.length) throw apiError("No " + market + " catalog returned. Check provider support and plan access.", 422);
   const entries: CatalogEntry[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    const symbol = str(row.symbol).toUpperCase();
-    if (!symbol || seen.has(symbol)) continue;
+    const ticker = str(row.symbol).toUpperCase();
+    const exchange = str(row.exchange).trim();
+    const symbol = market === "STOCKS" && /^[A-Z0-9._-]+$/i.test(exchange) && !ticker.includes(":")
+      ? ticker + ":" + exchange.toUpperCase() : ticker;
+    if (!ticker || seen.has(symbol) || !/^[A-Z0-9._:^/=-]{1,80}$/.test(symbol)) continue;
     seen.add(symbol);
-    const exchange = str(row.exchange);
     entries.push({
       symbol,
       name: `${str(row.name) || str(row.instrument_name) || symbol}${exchange ? ` · ${exchange}` : ""}`,
-      base: symbol,
+      base: ticker,
       quote: str(row.currency).toUpperCase()
     });
   }
   return entries;
 }
 
-async function loadCatalog(provider: MarketDataProvider, market: AssetMarket): Promise<CatalogEntry[]> {
-  const cacheKey = `${provider.id}:${provider.updatedAt.getTime()}:${market}`;
+async function loadCatalog(provider: MarketDataProvider, market: AssetMarket, query = ""): Promise<CatalogEntry[]> {
+  if (market === "FUTURES" && !query.trim()) return [];
+  const cacheKey = `${provider.id}:${vendorOf(provider)}:${provider.baseUrl}:${market}:${market === "FUTURES" ? query.trim().toUpperCase() : ""}`;
   const cached = catalogCache.get(cacheKey);
   if (cached && Date.now() - cached.at < CATALOG_TTL_MS) return cached.entries;
 
@@ -216,11 +226,12 @@ async function loadCatalog(provider: MarketDataProvider, market: AssetMarket): P
     if (market !== "CRYPTO") throw apiError("Binance Spot only supplies Crypto pairs. Set Asset market to CRYPTO.", 400);
     entries = await binanceCatalog(provider);
   } else if (vendor.includes("twelvedata")) {
-    entries = await twelveDataCatalog(provider, market);
+    entries = await twelveDataCatalog(provider, market, query);
   } else {
     throw apiError(`${provider.vendor} does not support asset search yet. Use Binance Spot or Twelve Data.`, 400);
   }
 
+  if (catalogCache.size >= 100) catalogCache.delete(catalogCache.keys().next().value!);
   catalogCache.set(cacheKey, { at: Date.now(), entries });
   return entries;
 }
@@ -253,17 +264,19 @@ export async function searchMarketAssets(input: {
     throw apiError("Selected provider does not supply prices.", 400);
   }
 
-  const catalog = await loadCatalog(provider, input.market);
+  const catalog = await loadCatalog(provider, input.market, input.q);
   const needle = input.q.trim().toLowerCase();
   const hasPairs = input.market === "FOREX" || input.market === "CRYPTO";
 
   if (input.mode === "single") {
     if (hasPairs) {
       // Single = one asset (BTC, USDT, EUR), never a pair like USDT/ARS.
-      const assets = new Map<string, number>();
+      const reference = vendorOf(provider).includes("binance") ? "USDT" : "USD";
+      const assets = new Map<string, number>([[reference, 1]]);
       for (const entry of catalog) {
+        if (entry.quote !== reference) continue;
         assets.set(entry.base, (assets.get(entry.base) ?? 0) + 1);
-        assets.set(entry.quote, (assets.get(entry.quote) ?? 0) + 1);
+
       }
       const rows = [...assets.entries()]
         .map(([code, pairCount]) => {
@@ -301,8 +314,7 @@ export async function searchMarketAssets(input: {
         symbol: entry.symbol,
         name: entry.name,
         market: input.market,
-        baseCurrency: "",
-        quoteCurrency: entry.quote
+        ...(input.market === "COMMODITIES" ? commodityFields(entry.symbol, entry.quote) : { baseCurrency: "", quoteCurrency: entry.quote })
       }))
     };
   }
@@ -367,7 +379,37 @@ export async function resolveMarketPair(input: {
   const catalog = await loadCatalog(provider, input.market);
   const base = input.base.toUpperCase();
   const quote = input.quote.toUpperCase();
+  if (!["FOREX", "CRYPTO"].includes(input.market)) return null;
   const hit = catalog.find((entry) => entry.base === base && entry.quote === quote);
   if (!hit) return null;
   return { symbol: hit.symbol, name: hit.name, market: input.market, baseCurrency: hit.base, quoteCurrency: hit.quote };
+}
+
+export async function listedCommodity(providerId: string, symbol: string) {
+  const provider = await prisma.marketDataProvider.findUnique({ where: { id: providerId } });
+  if (!provider) throw apiError("Price provider not found.", 400);
+  const catalog = await loadCatalog(provider, "COMMODITIES");
+  const match = catalog.find(entry => entry.symbol === symbol);
+  if (!match) throw apiError("Select a complete commodity symbol listed by this provider.", 400);
+  return commodityFields(match.symbol, match.quote);
+}
+
+export async function listedInstrument(providerId: string, market: AssetMarket, symbol: string) {
+  const provider = await prisma.marketDataProvider.findUnique({ where: { id: providerId } });
+  if (!provider) throw apiError("Price provider not found.", 400);
+  const entries = await loadCatalog(provider, market, symbol);
+  if (market === "FOREX" || market === "CRYPTO") {
+    const reference = vendorOf(provider).includes("binance") ? "USDT" : "USD";
+    if (!symbol.includes("/")) {
+      if (symbol !== reference && !entries.some(e => e.base === symbol && e.quote === reference))
+        throw apiError("No direct " + symbol + "/" + reference + " quote. Select a listed pair instead.", 400);
+      return { baseCurrency: symbol, quoteCurrency: "" };
+    }
+    const pair = entries.find(e => e.symbol === symbol);
+    if (!pair) throw apiError("Select a listed base and quote pair.", 400);
+    return { baseCurrency: pair.base, quoteCurrency: pair.quote };
+  }
+  const match = entries.find(e => e.symbol === symbol);
+  if (!match) throw apiError("Select an instrument from this provider's catalog.", 400);
+  return { baseCurrency: "", quoteCurrency: match.quote };
 }

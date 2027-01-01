@@ -106,7 +106,7 @@ async function fetchJson(url: URL, timeoutMs = 20_000): Promise<unknown> {
     return payload;
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("Market data request timed out after 20 seconds.");
+      throw new Error("Market data request timed out.");
     }
     throw error;
   } finally {
@@ -167,6 +167,9 @@ function binanceTarget(instrument: MarketInstrument): PriceTarget {
 }
 
 function twelveTarget(instrument: MarketInstrument): PriceTarget {
+  if (instrument.market !== "CRYPTO" && instrument.market !== "FOREX") {
+    return { kind: "symbol", symbol: instrument.symbol.trim().toUpperCase(), note: "Instrument price updated from Twelve Data." };
+  }
   const configured = instrument.symbol.replace(/-/g, "/").replace(/\s+/g, "");
   if (isSingleAsset(instrument)) {
     const code = normalizeSymbol(instrument.symbol);
@@ -214,7 +217,7 @@ async function syncBinance(provider: MarketDataProvider, instruments: MarketInst
     if (batch.length === 1) {
       url.searchParams.set("symbol", batch[0].target.symbol);
     } else {
-      url.searchParams.set("symbols", JSON.stringify(batch.map((item) => item.target.symbol)));
+      url.searchParams.set("symbols", JSON.stringify([...new Set(batch.map((item) => item.target.symbol))]));
     }
 
     let payload: unknown;
@@ -222,6 +225,14 @@ async function syncBinance(provider: MarketDataProvider, instruments: MarketInst
       payload = await fetchJson(url);
     } catch (error) {
       // One unknown symbol makes Binance reject the whole batch. Retry one by one so valid symbols still update.
+      const reason = error instanceof Error ? error.message : "Binance request failed.";
+      if (!/invalid symbol|unknown symbol|-1121/i.test(reason)) {
+        for (const item of batch) {
+          result.failed++;
+          result.results.push({instrumentId:item.instrument.id, symbol:item.instrument.symbol, ok:false, message:reason});
+        }
+        continue;
+      }
       if (batch.length === 1) {
         result.failed += 1;
         result.results.push({ instrumentId: batch[0].instrument.id, symbol: batch[0].instrument.symbol, ok: false, message: `Binance has no Spot pair ${batch[0].target.symbol}. Check the symbol.` });
@@ -271,7 +282,11 @@ async function syncBinance(provider: MarketDataProvider, instruments: MarketInst
   return result;
 }
 
-function collectTwelveDataPrices(payload: unknown, requested: string[]): Map<string, number> {
+function priceKey(symbol: string) {
+  return symbol.trim().toUpperCase().replace(/\s/g, "");
+}
+
+function collectTwelveDataPrices(payload: unknown, requested: string[], errors: Map<string, string>): Map<string, number> {
   const result = new Map<string, number>();
   const root = asRecord(payload);
   if (!root) return result;
@@ -282,8 +297,16 @@ function collectTwelveDataPrices(payload: unknown, requested: string[]): Map<str
 
   const add = (symbol: string, value: unknown) => {
     const row = asRecord(value);
+    const exact = requested.find(s => priceKey(s) === priceKey(symbol));
+    const matches = exact ? [exact] : requested.filter(s => priceKey(s).replace("/", "") === priceKey(symbol).replace("/", "") || priceKey(s).split(":")[0] === priceKey(symbol));
+    if (matches.length !== 1) return;
+    symbol = matches[0];
+    if (row && (row.status === "error" || (row.message && row.price == null))) {
+      errors.set(priceKey(symbol), String(row.message || row.code || "Provider rejected this symbol."));
+      return;
+    }
     const price = numeric(row?.price ?? value);
-    if (price !== null && price > 0) result.set(normalizeSymbol(symbol), price);
+    if (price !== null && price > 0) result.set(priceKey(symbol), price);
   };
 
   if (root.price !== undefined && requested.length === 1) {
@@ -300,7 +323,7 @@ function collectTwelveDataPrices(payload: unknown, requested: string[]): Map<str
   if (Array.isArray(root.data)) {
     for (const item of root.data) {
       const row = asRecord(item);
-      if (row && typeof row.symbol === "string") add(row.symbol, row.price);
+      if (row && typeof row.symbol === "string") add(row.symbol, row);
     }
   }
   return result;
@@ -343,7 +366,9 @@ async function syncTwelveData(provider: MarketDataProvider, instruments: MarketI
       await new Promise((resolve) => setTimeout(resolve, 60_000));
     }
     const batch = batches[batchIndex];
-    const symbols = batch.map((item) => item.target.symbol);
+    const symbols = [...new Set(batch.map((item) => item.target.symbol))];
+    const errors = new Map<string, string>();
+    const safeMessage = (message: string) => message.split(apiKey).join("[redacted]").replace(/apikey=[^&\s]+/gi, "apikey=[redacted]").slice(0, 240);
     const url = new URL("/price", base.origin);
     url.searchParams.set("symbol", symbols.join(","));
     url.searchParams.set("apikey", apiKey);
@@ -351,21 +376,36 @@ async function syncTwelveData(provider: MarketDataProvider, instruments: MarketI
     let prices: Map<string, number>;
     try {
       const payload = await fetchJson(url, 25_000);
-      prices = collectTwelveDataPrices(payload, symbols);
+      prices = collectTwelveDataPrices(payload, symbols, errors);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Twelve Data request failed.";
       for (const item of batch) {
         result.failed += 1;
-        result.results.push({ instrumentId: item.instrument.id, symbol: item.instrument.symbol, ok: false, message: `${item.target.symbol}: ${message}` });
+        result.results.push({ instrumentId: item.instrument.id, symbol: item.instrument.symbol, ok: false, message: `${item.target.symbol}: ${safeMessage(message)}` });
       }
       continue;
     }
 
+    // Retry one silently omitted symbol only within the configured batch budget.
+    // Never retry explicit errors, throttles or whole-batch failures.
+    const missing = symbols.filter(symbol => !prices.has(priceKey(symbol)) && !errors.has(priceKey(symbol)));
+    if (symbols.length > 1 && symbols.length < batchSize && prices.size && missing.length === 1 && !errors.size) {
+      const symbol = missing[0];
+      url.searchParams.set("symbol", symbol);
+      try {
+        const retry = collectTwelveDataPrices(await fetchJson(url, 10_000), [symbol], errors);
+        const key = priceKey(symbol);
+        const price = retry.get(key);
+        if (price !== undefined) prices.set(key, price);
+      } catch (error) {
+        errors.set(priceKey(symbol), error instanceof Error ? error.message : "No price on retry.");
+      }
+    }
     for (const item of batch) {
-      const price = prices.get(normalizeSymbol(item.target.symbol));
+      const price = prices.get(priceKey(item.target.symbol));
       if (price === undefined) {
         result.failed += 1;
-        result.results.push({ instrumentId: item.instrument.id, symbol: item.instrument.symbol, ok: false, message: `Twelve Data returned no price for ${item.target.symbol}. Check the supported symbol and your plan's API credits.` });
+        result.results.push({ instrumentId: item.instrument.id, symbol: item.instrument.symbol, ok: false, message: `${item.target.symbol} — ${safeMessage(errors.get(priceKey(item.target.symbol)) || "No price returned. Check the listed symbol, plan access and credits.")}` });
         continue;
       }
       await updateInstrumentPrice(item.instrument, { lastPrice: price });
@@ -379,7 +419,15 @@ async function syncTwelveData(provider: MarketDataProvider, instruments: MarketI
 
 async function syncProviderGroup(provider: MarketDataProvider, instruments: MarketInstrument[]): Promise<ProviderPriceGroupResult> {
   const vendor = normalizedVendor(provider.vendor);
-  if (vendor.includes("binance")) return syncBinance(provider, instruments);
+  if (vendor.includes("binance")) {
+    const valid = instruments.filter(i => i.market === "CRYPTO");
+    const group = await syncBinance(provider, valid);
+    for (const item of instruments.filter(i => i.market !== "CRYPTO")) {
+      group.failed++;
+      group.results.push({instrumentId:item.id, symbol:item.symbol, ok:false, message:"Binance Spot only supports Crypto. Change the price provider."});
+    }
+    return group;
+  }
   if (vendor.includes("twelvedata")) return syncTwelveData(provider, instruments);
   throw new Error(`${provider.vendor} does not have a price-sync adapter yet. Configure Binance Spot for Crypto or Twelve Data for Forex.`);
 }

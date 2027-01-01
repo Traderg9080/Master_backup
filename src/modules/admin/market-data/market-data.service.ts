@@ -9,7 +9,8 @@ import type {
   SyncKind
 } from "./market-data.validation";
 import { encryptMarketApiKey } from "./market-data.crypto.service";
-import { isSingleCandidate, resolveSingleAssetCode } from "./market-data.symbol";
+import { listedCommodity, listedInstrument } from "./market-data.asset-search.service";
+import { commodityFields } from "./market-data.symbol";
 import { testMarketProvider } from "./market-data.provider-test.service";
 import { syncMarketauxNews } from "./market-data.news-sync.service";
 import { syncMarketPrices } from "./market-data.price-sync.service";
@@ -117,7 +118,7 @@ export async function getMarketDataConfig() {
     calendarSources,
     overview: {
       // This count means enabled/configured providers; it does not imply live feed health.
-      providersOnline: providersRaw.filter((provider) => provider.enabled && !provider.lastError).length,
+      providersOnline: providersRaw.filter((provider) => provider.enabled).length,
       instrumentsTracked: instrumentsRaw.filter((instrument) => instrument.enabled).length,
       newsSourcesActive: newsSourcesRaw.filter((source) => source.enabled).length,
       calendarSourcesActive: calendarSourcesRaw.filter((source) => source.enabled).length,
@@ -165,11 +166,24 @@ export async function saveProvider(input: ProviderInput, id: string | undefined,
 export async function saveInstrument(input: InstrumentInput, id: string | undefined, adminId: string) {
   await assertProviderCategory(input.providerId, "PRICES");
 
-  if (isSingleCandidate(input.market, input.symbol, input.quoteCurrency)) {
-    const code = resolveSingleAssetCode(input.symbol, input.market);
-    if (!code) throw apiError(`"${input.symbol}" is not a valid asset code. Use a code like USD, EUR or BTC (pick it from the search list).`, 400);
-    input = { ...input, symbol: code, baseCurrency: input.baseCurrency || code };
+  const previous = id ? await prisma.marketInstrument.findUnique({ where: { id } }) : null;
+  const unchanged = previous && previous.market === input.market && previous.symbol === input.symbol && previous.providerId === input.providerId;
+  if (!unchanged) {
+    if (!/^[A-Z0-9._:^/=-]{1,80}$/.test(input.symbol)) throw apiError("Choose a listed market symbol.", 400);
+    const fields = input.market === "COMMODITIES"
+      ? await listedCommodity(input.providerId, input.symbol)
+      : await listedInstrument(input.providerId, input.market, input.symbol);
+    input = { ...input, ...fields };
+  } else if (input.market === "COMMODITIES") {
+    input = { ...input, ...commodityFields(input.symbol, previous.quoteCurrency) };
+  } else if (["FOREX", "CRYPTO"].includes(input.market) && input.symbol.includes("/")) {
+    const [baseCurrency, quoteCurrency] = input.symbol.split("/");
+    input = { ...input, baseCurrency, quoteCurrency };
   }
+  const duplicate = await prisma.marketInstrument.findFirst({
+    where: { market: input.market, symbol: input.symbol, ...(id ? { id: { not: id } } : {}) }, select: { id: true }
+  });
+  if (duplicate) throw apiError(input.symbol + " already exists in " + input.market + ". Edit the existing instrument.", 409);
 
   return prisma.$transaction(async (tx) => {
     const data = {

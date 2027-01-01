@@ -51,3 +51,9 @@ export function resolveSingleAssetCode(raw: string, market?: string): string | n
 export function isSingleCandidate(market: string, symbol: string, quoteCurrency: string): boolean {
   return (market === "CRYPTO" || market === "FOREX") && !symbol.includes("/") && !quoteCurrency;
 }
+
+// Commodity codes are provider instruments. A slash encodes the quoted unit.
+export function commodityFields(symbol: string, currency = "") {
+  const [baseCurrency, quoteCurrency = currency.trim().toUpperCase()] = symbol.trim().toUpperCase().split("/");
+  return { baseCurrency, quoteCurrency };
+}
